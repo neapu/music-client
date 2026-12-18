@@ -10,6 +10,8 @@ const serverUrlInput = ref(settings.value.serverUrl)
 const saveFeedback = ref('')
 const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
+const selectedDrive = ref('auto')
+const selectedOutputDevice = ref('default')
 
 watch(
   () => settings.value.serverUrl,
@@ -91,6 +93,34 @@ const handleOpacityCommit = async (): Promise<void> => {
         <button type="submit" class="primary-btn">保存</button>
         <span v-if="saveFeedback" class="save-tip">{{ saveFeedback }}</span>
       </form>
+    </div>
+
+    <!-- 光驱 -->
+    <div class="settings-card">
+      <div class="card-title">光驱</div>
+      <p class="card-desc">选择用于读取音频 CD 的光驱设备</p>
+      <div class="select-row">
+        <select v-model="selectedDrive" class="select-input" aria-label="光驱">
+          <option value="auto">自动检测（默认光驱）</option>
+          <option value="drive-d">D: - HL-DT-ST DVDRAM GH24NSD5</option>
+          <option value="drive-e">E: - PIONEER BD-RW BDR-212</option>
+        </select>
+        <button type="button" class="ghost-btn">刷新设备</button>
+      </div>
+    </div>
+
+    <!-- 输出设备 -->
+    <div class="settings-card">
+      <div class="card-title">输出设备</div>
+      <p class="card-desc">选择音频播放使用的输出设备</p>
+      <div class="select-row">
+        <select v-model="selectedOutputDevice" class="select-input" aria-label="输出设备">
+          <option value="default">系统默认输出设备</option>
+          <option value="speakers">扬声器 (Realtek High Definition Audio)</option>
+          <option value="dac">耳机 (USB Audio DAC)</option>
+        </select>
+        <button type="button" class="ghost-btn">刷新设备</button>
+      </div>
     </div>
 
     <!-- 颜色主题 -->
@@ -259,6 +289,31 @@ const handleOpacityCommit = async (): Promise<void> => {
 }
 
 .text-input:focus {
+  border-color: var(--color-accent);
+}
+
+.select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.select-input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-size: 13px;
+  outline: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.select-input:focus {
   border-color: var(--color-accent);
 }
 

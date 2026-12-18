@@ -22,8 +22,13 @@ const playlists = ref<PlaylistItem[]>([
   { id: '8', name: '电子氛围' }
 ])
 
-const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string; to: string }> = [
+const fixedItems: Array<{
+  key: 'library' | 'cd' | 'upload' | 'settings'
+  label: string
+  to: string
+}> = [
   { key: 'library', label: '音乐库', to: '/library' },
+  { key: 'cd', label: 'CD播放', to: '/cd' },
   { key: 'upload', label: '上传音乐', to: '/upload' },
   { key: 'settings', label: '设置', to: '/settings' }
 ]
@@ -58,6 +63,23 @@ const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string;
             <path d="M9 18V5l12-2v13" />
             <circle cx="6" cy="18" r="3" />
             <circle cx="18" cy="16" r="3" />
+          </svg>
+
+          <!-- CD播放 -->
+          <svg
+            v-else-if="item.key === 'cd'"
+            class="nav-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="2.5" />
+            <path d="M12 6a6 6 0 0 1 6 6" />
           </svg>
 
           <!-- 上传音乐 -->
