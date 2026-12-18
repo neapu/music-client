@@ -6,10 +6,12 @@ import {
   DEFAULT_SETTINGS,
   VALID_CLOSE_BEHAVIORS,
   VALID_LLM_PROVIDERS,
+  VALID_PROXY_MODES,
   VALID_THEMES,
   type AppSettings,
   type CloseBehavior,
   type LlmProvider,
+  type ProxyMode,
   type ThemeId
 } from '../shared/settings'
 
@@ -115,6 +117,11 @@ export function getSettings(): AppSettings {
       case 'serverUrl':
         result.serverUrl = row.value
         break
+      case 'proxyMode':
+        if (VALID_PROXY_MODES.has(row.value as ProxyMode)) {
+          result.proxyMode = row.value as ProxyMode
+        }
+        break
       case 'theme':
         if (VALID_THEMES.has(row.value as ThemeId)) {
           result.theme = row.value as ThemeId
@@ -182,6 +189,10 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
 
   const next: AppSettings = {
     serverUrl: typeof partial.serverUrl === 'string' ? partial.serverUrl.trim() : current.serverUrl,
+    proxyMode:
+      partial.proxyMode && VALID_PROXY_MODES.has(partial.proxyMode)
+        ? partial.proxyMode
+        : current.proxyMode,
     theme: partial.theme && VALID_THEMES.has(partial.theme) ? partial.theme : current.theme,
     backgroundImage:
       typeof partial.backgroundImage === 'string'
@@ -229,6 +240,7 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
   instance.exec('BEGIN')
   try {
     upsert.run('serverUrl', next.serverUrl, now)
+    upsert.run('proxyMode', next.proxyMode, now)
     upsert.run('theme', next.theme, now)
     upsert.run('backgroundImage', next.backgroundImage, now)
     upsert.run('backgroundBlur', String(next.backgroundBlur), now)

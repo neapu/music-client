@@ -46,7 +46,7 @@ import {
   uploadTrackToServer
 } from './upload'
 import { translateLyricsLines, type TranslateTrackMeta } from './translate'
-import type { AppSettings } from '../shared/settings'
+import type { AppSettings, ProxyMode } from '../shared/settings'
 import type { UploadTrackPayload } from '../shared/upload'
 
 protocol.registerSchemesAsPrivileged([
@@ -228,13 +228,23 @@ function removeBackgroundFile(filename: string): void {
   }
 }
 
+async function applyProxyMode(mode: ProxyMode): Promise<void> {
+  await session.defaultSession.setProxy({
+    mode: mode === 'direct' ? 'direct' : 'system'
+  })
+}
+
 function registerSettingsIpc(): void {
   ipcMain.handle('settings:get', () => {
     return getSettings()
   })
 
-  ipcMain.handle('settings:update', (_event, partial: Partial<AppSettings>) => {
-    return updateSettings(partial)
+  ipcMain.handle('settings:update', async (_event, partial: Partial<AppSettings>) => {
+    const updated = updateSettings(partial)
+    if (partial.proxyMode !== undefined) {
+      await applyProxyMode(updated.proxyMode)
+    }
+    return updated
   })
 
   ipcMain.handle('settings:select-background', async (event) => {
@@ -402,7 +412,7 @@ function registerMediaPermissions(): void {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   electronApp.setAppUserModelId('com.electron')
 
   app.on('browser-window-created', (_, window) => {
@@ -410,6 +420,7 @@ app.whenReady().then(() => {
   })
 
   initDatabase()
+  await applyProxyMode(getSettings().proxyMode)
   registerMediaPermissions()
   registerBackgroundProtocol()
   protocol.handle('app-cd', (request) => handleCdProtocol(request))

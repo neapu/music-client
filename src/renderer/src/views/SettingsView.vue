@@ -10,6 +10,7 @@ import {
   LLM_PROVIDER_DEFAULTS,
   type CloseBehavior,
   type LlmProvider,
+  type ProxyMode,
   type ThemeId
 } from '../../../shared/settings'
 
@@ -20,6 +21,7 @@ const { showToast } = useToast()
 
 const serverUrlInput = ref(settings.value.serverUrl)
 const saveFeedback = ref('')
+const selectedProxyMode = ref<ProxyMode>(settings.value.proxyMode)
 const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
 const selectedDrive = ref(settings.value.cdDrivePath)
@@ -125,6 +127,13 @@ watch(
 )
 
 watch(
+  () => settings.value.proxyMode,
+  (val) => {
+    selectedProxyMode.value = val
+  }
+)
+
+watch(
   () => settings.value.backgroundBlur,
   (val) => {
     blurValue.value = val
@@ -148,6 +157,14 @@ const handleSaveServerUrl = async (): Promise<void> => {
   setTimeout(() => {
     saveFeedback.value = ''
   }, 2000)
+}
+
+const handleProxyModeChange = async (): Promise<void> => {
+  await saveSettings({ proxyMode: selectedProxyMode.value })
+  showToast(
+    selectedProxyMode.value === 'system' ? '已切换为使用系统代理' : '已切换为不使用代理',
+    'success'
+  )
 }
 
 const handleSelectTheme = async (themeId: ThemeId): Promise<void> => {
@@ -256,6 +273,25 @@ const handleSaveLlmSettings = async (): Promise<void> => {
         <button type="submit" class="primary-btn">保存</button>
         <span v-if="saveFeedback" class="save-tip">{{ saveFeedback }}</span>
       </form>
+    </div>
+
+    <!-- 网络代理 -->
+    <div class="settings-card">
+      <div class="card-title">网络代理</div>
+      <p class="card-desc">
+        控制应用网络请求（如 MusicBrainz、在线歌词、AI 翻译等）是否通过系统代理
+      </p>
+      <div class="select-row">
+        <select
+          v-model="selectedProxyMode"
+          class="select-input"
+          aria-label="网络代理"
+          @change="handleProxyModeChange"
+        >
+          <option value="system">使用系统代理</option>
+          <option value="direct">不使用代理</option>
+        </select>
+      </div>
     </div>
 
     <!-- 光驱 -->
