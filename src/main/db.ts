@@ -97,6 +97,11 @@ export function getSettings(): AppSettings {
         }
         break
       }
+      case 'outputDeviceId':
+        if (row.value) {
+          result.outputDeviceId = row.value
+        }
+        break
     }
   }
 
@@ -121,7 +126,11 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     backgroundOpacity:
       typeof partial.backgroundOpacity === 'number' && Number.isFinite(partial.backgroundOpacity)
         ? clamp(Math.round(partial.backgroundOpacity), 0, 100)
-        : current.backgroundOpacity
+        : current.backgroundOpacity,
+    outputDeviceId:
+      typeof partial.outputDeviceId === 'string' && partial.outputDeviceId.trim()
+        ? partial.outputDeviceId.trim()
+        : current.outputDeviceId
   }
 
   const upsert = instance.prepare(`
@@ -140,6 +149,7 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     upsert.run('backgroundImage', next.backgroundImage, now)
     upsert.run('backgroundBlur', String(next.backgroundBlur), now)
     upsert.run('backgroundOpacity', String(next.backgroundOpacity), now)
+    upsert.run('outputDeviceId', next.outputDeviceId, now)
     instance.exec('COMMIT')
   } catch (error) {
     instance.exec('ROLLBACK')

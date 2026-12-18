@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net, session } from 'electron'
 import { copyFileSync, existsSync, unlinkSync } from 'fs'
 import { basename, extname, join } from 'path'
 import { pathToFileURL } from 'url'
@@ -206,6 +206,16 @@ function registerBackgroundProtocol(): void {
   })
 }
 
+function registerMediaPermissions(): void {
+  const allowedPermissions = new Set(['media', 'speaker-selection'])
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return allowedPermissions.has(permission)
+  })
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(allowedPermissions.has(permission))
+  })
+}
+
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
 
@@ -214,6 +224,7 @@ app.whenReady().then(() => {
   })
 
   initDatabase()
+  registerMediaPermissions()
   registerBackgroundProtocol()
   registerWindowIpc()
   registerSettingsIpc()

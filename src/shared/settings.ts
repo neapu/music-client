@@ -14,6 +14,7 @@ export interface AppSettings {
   backgroundImage: string
   backgroundBlur: number
   backgroundOpacity: number
+  outputDeviceId: string
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -21,7 +22,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark-emerald',
   backgroundImage: '',
   backgroundBlur: 12,
-  backgroundOpacity: 35
+  backgroundOpacity: 35,
+  outputDeviceId: 'default'
 }
 
 export const VALID_THEMES: ReadonlySet<ThemeId> = new Set([

@@ -1,17 +1,40 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useAudioDevices } from '../composables/useAudioDevices'
+import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
+import { useToast } from '../composables/useToast'
 import { THEME_PRESETS } from '../constants/themes'
 import type { ThemeId } from '../../../shared/settings'
 
 const { settings, backgroundUrl, saveSettings, pickBackground, removeBackground } = useSettings()
+const { outputDevices, isRefreshing, refreshDevices } = useAudioDevices()
+const { applyOutputDevice } = usePlayer()
+const { showToast } = useToast()
 
 const serverUrlInput = ref(settings.value.serverUrl)
 const saveFeedback = ref('')
 const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
 const selectedDrive = ref('auto')
-const selectedOutputDevice = ref('default')
+const selectedOutputDevice = ref(settings.value.outputDeviceId)
+
+const isSavedOutputMissing = computed(() => {
+  const id = selectedOutputDevice.value
+  if (!id || id === 'default') return false
+  return !outputDevices.value.some((device) => device.deviceId === id)
+})
+
+onMounted(() => {
+  void refreshDevices()
+})
+
+watch(
+  () => settings.value.outputDeviceId,
+  (val) => {
+    selectedOutputDevice.value = val
+  }
+)
 
 watch(
   () => settings.value.serverUrl,
@@ -69,6 +92,22 @@ const handleOpacityInput = (event: Event): void => {
 const handleOpacityCommit = async (): Promise<void> => {
   await saveSettings({ backgroundOpacity: opacityValue.value })
 }
+
+const handleOutputDeviceChange = async (): Promise<void> => {
+  const deviceId = selectedOutputDevice.value
+  await saveSettings({ outputDeviceId: deviceId })
+  const applied = await applyOutputDevice(deviceId)
+  if (applied) {
+    const label =
+      outputDevices.value.find((d) => d.deviceId === deviceId)?.label ?? '系统默认输出设备'
+    showToast(`音频输出已切换至：${label}`, 'success')
+  }
+}
+
+const handleRefreshOutputDevices = async (): Promise<void> => {
+  const list = await refreshDevices()
+  showToast(`已刷新音频输出设备（共 ${list.length} 项）`, 'info')
+}
 </script>
 
 <template>
@@ -112,14 +151,29 @@ const handleOpacityCommit = async (): Promise<void> => {
     <!-- 输出设备 -->
     <div class="settings-card">
       <div class="card-title">输出设备</div>
-      <p class="card-desc">选择音频播放使用的输出设备</p>
+      <p class="card-desc">选择音频播放使用的输出设备，切换后实时生效</p>
       <div class="select-row">
-        <select v-model="selectedOutputDevice" class="select-input" aria-label="输出设备">
-          <option value="default">系统默认输出设备</option>
-          <option value="speakers">扬声器 (Realtek High Definition Audio)</option>
-          <option value="dac">耳机 (USB Audio DAC)</option>
+        <select
+          v-model="selectedOutputDevice"
+          class="select-input"
+          aria-label="输出设备"
+          @change="handleOutputDeviceChange"
+        >
+          <option v-if="isSavedOutputMissing" :value="selectedOutputDevice" disabled>
+            已保存设备（当前未连接）
+          </option>
+          <option v-for="device in outputDevices" :key="device.deviceId" :value="device.deviceId">
+            {{ device.label }}
+          </option>
         </select>
-        <button type="button" class="ghost-btn">刷新设备</button>
+        <button
+          type="button"
+          class="ghost-btn"
+          :disabled="isRefreshing"
+          @click="handleRefreshOutputDevices"
+        >
+          {{ isRefreshing ? '刷新中...' : '刷新设备' }}
+        </button>
       </div>
     </div>
 

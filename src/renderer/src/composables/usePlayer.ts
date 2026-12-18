@@ -1,7 +1,12 @@
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import { getStreamUrl } from '../api/client'
 import type { Track } from '../api/types'
+import { useSettings } from './useSettings'
 import { useToast } from './useToast'
+
+type SinkCapableAudioElement = HTMLAudioElement & {
+  setSinkId?: (sinkId: string) => Promise<void>
+}
 
 export type PlayMode = 'list' | 'single' | 'shuffle'
 
@@ -23,15 +28,50 @@ const currentTrack = computed<Track | null>(() => {
   return queue.value[currentIndex.value]
 })
 
-let audioInstance: HTMLAudioElement | null = null
+let audioInstance: SinkCapableAudioElement | null = null
+let outputWatcherInitialized = false
 
-function getAudio(): HTMLAudioElement {
+async function applySinkIdToAudio(
+  audio: SinkCapableAudioElement,
+  deviceId: string
+): Promise<boolean> {
+  if (typeof audio.setSinkId !== 'function') {
+    return false
+  }
+
+  const sinkId = !deviceId || deviceId === 'default' ? '' : deviceId
+  try {
+    await audio.setSinkId(sinkId)
+    return true
+  } catch (error) {
+    if (sinkId !== '') {
+      try {
+        await audio.setSinkId('')
+      } catch {
+        // ignore fallback failure
+      }
+      const { showToast } = useToast()
+      showToast('指定输出设备不可用，已切换回系统默认输出设备', 'info')
+    } else if (error instanceof Error) {
+      const { showToast } = useToast()
+      showToast(`切换输出设备失败：${error.message}`, 'error')
+    }
+    return false
+  }
+}
+
+function getAudio(): SinkCapableAudioElement {
   if (audioInstance) return audioInstance
 
-  const audio = new Audio()
+  const audio: SinkCapableAudioElement = new Audio()
   audio.preload = 'metadata'
   audio.volume = volume.value / 100
   audio.muted = isMuted.value
+
+  const { settings } = useSettings()
+  if (settings.value.outputDeviceId && settings.value.outputDeviceId !== 'default') {
+    void applySinkIdToAudio(audio, settings.value.outputDeviceId)
+  }
 
   audio.addEventListener('timeupdate', () => {
     currentTime.value = audio.currentTime
@@ -193,9 +233,27 @@ export interface UsePlayerReturn {
   clearQueue: () => void
   syncUpdatedTrack: (updated: Track) => void
   removeTracksFromQueue: (hashes: Iterable<string>) => void
+  applyOutputDevice: (deviceId: string) => Promise<boolean>
 }
 
 export function usePlayer(): UsePlayerReturn {
+  if (!outputWatcherInitialized) {
+    outputWatcherInitialized = true
+    const { settings } = useSettings()
+    watch(
+      () => settings.value.outputDeviceId,
+      (deviceId) => {
+        if (audioInstance) {
+          void applySinkIdToAudio(audioInstance, deviceId)
+        }
+      }
+    )
+  }
+
+  async function applyOutputDevice(deviceId: string): Promise<boolean> {
+    const audio = getAudio()
+    return applySinkIdToAudio(audio, deviceId)
+  }
   function playFromList(tracks: Track[], startHash: string): void {
     if (tracks.length === 0) return
     const targetIndex = tracks.findIndex((t) => t.hash === startHash)
@@ -374,6 +432,7 @@ export function usePlayer(): UsePlayerReturn {
     removeFromQueueAt,
     clearQueue,
     syncUpdatedTrack,
-    removeTracksFromQueue
+    removeTracksFromQueue,
+    applyOutputDevice
   }
 }
