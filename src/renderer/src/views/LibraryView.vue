@@ -1,17 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { fetchTracks, getCoverUrl } from '../api/client'
-import type { Track } from '../api/types'
+import { addTrackToPlaylist, ApiError, deleteTrack, fetchTracks, getCoverUrl } from '../api/client'
+import type { Playlist, Track } from '../api/types'
+import ConfirmDialog from '../components/ConfirmDialog.vue'
+import EditTrackDialog from '../components/EditTrackDialog.vue'
+import TrackContextMenu from '../components/TrackContextMenu.vue'
+import { usePlaylists } from '../composables/usePlaylists'
 import { useSettings } from '../composables/useSettings'
+import { useToast } from '../composables/useToast'
+import { useTrackSelection } from '../composables/useTrackSelection'
+import { formatAudioFormat, formatBitrate, formatDuration, formatTrackMeta } from '../utils/format'
 
 const router = useRouter()
 const { settings, isLoaded } = useSettings()
+const { loadPlaylists } = usePlaylists()
+const { showToast } = useToast()
 
 const tracks = ref<Track[]>([])
 const isLoading = ref(false)
 const errorMessage = ref('')
 const searchQuery = ref('')
+const isBatchBusy = ref(false)
 
 const filteredTracks = computed(() => {
   const keyword = searchQuery.value.trim().toLowerCase()
@@ -25,24 +35,49 @@ const filteredTracks = computed(() => {
   })
 })
 
+const {
+  selectedCount,
+  isAllSelected,
+  isSelected,
+  clearSelection,
+  toggleOne,
+  toggleSelectAll,
+  resolveContextTargets
+} = useTrackSelection(filteredTracks)
+
+const contextMenu = ref<{
+  visible: boolean
+  x: number
+  y: number
+  targets: Track[]
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  targets: []
+})
+
+const isEditDialogOpen = ref(false)
+const editingTrack = ref<Track | null>(null)
+
+const isDeleteDialogOpen = ref(false)
+const deletingTracks = ref<Track[]>([])
+const isDeleting = ref(false)
+const deleteError = ref('')
+
+const deleteConfirmMessage = computed(() => {
+  if (deletingTracks.value.length <= 1) {
+    return `确定要从音乐库永久删除「${deletingTracks.value[0]?.title ?? ''}」吗？该操作将同时删除音频文件并从所有歌单中移除。`
+  }
+  return `确定要从音乐库永久删除选中的 ${deletingTracks.value.length} 首曲目吗？该操作将同时删除音频文件并从所有歌单中移除。`
+})
+
 const countText = computed(() => {
   if (searchQuery.value.trim()) {
     return `匹配 ${filteredTracks.value.length} / ${tracks.value.length} 首曲目`
   }
   return `共 ${tracks.value.length} 首曲目`
 })
-
-function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds))
-  const mins = Math.floor(total / 60)
-  const secs = total % 60
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-}
-
-function formatTrackMeta(track: Track): string {
-  const artist = track.artist || '未知艺术家'
-  return track.album ? `${artist} · ${track.album}` : artist
-}
 
 async function loadTracks(): Promise<void> {
   isLoading.value = true
@@ -53,6 +88,142 @@ async function loadTracks(): Promise<void> {
     errorMessage.value = error instanceof Error ? error.message : '加载音乐库失败'
   } finally {
     isLoading.value = false
+  }
+}
+
+function openContextMenu(event: MouseEvent, track: Track): void {
+  contextMenu.value = {
+    visible: true,
+    x: event.clientX,
+    y: event.clientY,
+    targets: resolveContextTargets(track)
+  }
+}
+
+function closeContextMenu(): void {
+  contextMenu.value.visible = false
+  contextMenu.value.targets = []
+}
+
+function handleEditFromMenu(): void {
+  const target = contextMenu.value.targets[0]
+  closeContextMenu()
+  if (!target) return
+  editingTrack.value = target
+  isEditDialogOpen.value = true
+}
+
+function handleTrackUpdated(updated: Track): void {
+  tracks.value = tracks.value.map((item) => (item.hash === updated.hash ? updated : item))
+  showToast('已保存曲目信息', 'success')
+}
+
+async function addTracksToPlaylistBatch(targetPlaylist: Playlist, targets: Track[]): Promise<void> {
+  if (targets.length === 0 || isBatchBusy.value) return
+  isBatchBusy.value = true
+  let added = 0
+  let skipped = 0
+  let failed = 0
+
+  try {
+    for (const track of targets) {
+      try {
+        await addTrackToPlaylist(targetPlaylist.id, track.hash)
+        added += 1
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) {
+          skipped += 1
+        } else {
+          failed += 1
+        }
+      }
+    }
+
+    if (added > 0) {
+      void loadPlaylists()
+    }
+
+    if (targets.length === 1) {
+      if (added === 1) {
+        showToast(`已添加到「${targetPlaylist.name}」`, 'success')
+      } else if (skipped === 1) {
+        showToast(`该曲目已在「${targetPlaylist.name}」中`, 'info')
+      } else {
+        showToast('添加到歌单失败', 'error')
+      }
+      return
+    }
+
+    const parts: string[] = []
+    if (added > 0) parts.push(`成功添加 ${added} 首`)
+    if (skipped > 0) parts.push(`${skipped} 首已在歌单中`)
+    if (failed > 0) parts.push(`${failed} 首失败`)
+    showToast(
+      `「${targetPlaylist.name}」：${parts.join('，')}`,
+      failed > 0 && added === 0 ? 'error' : 'success'
+    )
+  } finally {
+    isBatchBusy.value = false
+  }
+}
+
+async function handleAddToPlaylistFromMenu(targetPlaylist: Playlist): Promise<void> {
+  const targets = [...contextMenu.value.targets]
+  closeContextMenu()
+  await addTracksToPlaylistBatch(targetPlaylist, targets)
+}
+
+function handleDeleteFromMenu(): void {
+  const targets = [...contextMenu.value.targets]
+  closeContextMenu()
+  if (targets.length === 0) return
+  deletingTracks.value = targets
+  deleteError.value = ''
+  isDeleteDialogOpen.value = true
+}
+
+function handleClearSelectionFromMenu(): void {
+  closeContextMenu()
+  clearSelection()
+}
+
+async function confirmDeleteTracks(): Promise<void> {
+  const targets = [...deletingTracks.value]
+  if (targets.length === 0) return
+
+  isDeleting.value = true
+  deleteError.value = ''
+  const deletedHashes = new Set<string>()
+  let lastError = ''
+
+  try {
+    for (const track of targets) {
+      try {
+        await deleteTrack(track.hash)
+        deletedHashes.add(track.hash)
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : '删除曲目失败'
+      }
+    }
+
+    if (deletedHashes.size > 0) {
+      tracks.value = tracks.value.filter((item) => !deletedHashes.has(item.hash))
+      void loadPlaylists()
+      clearSelection()
+    }
+
+    if (deletedHashes.size === targets.length) {
+      isDeleteDialogOpen.value = false
+      showToast(
+        targets.length === 1 ? '已从音乐库删除' : `已从音乐库删除 ${deletedHashes.size} 首曲目`,
+        'success'
+      )
+    } else {
+      deleteError.value =
+        lastError || `部分曲目删除失败（已删除 ${deletedHashes.size}/${targets.length}）`
+    }
+  } finally {
+    isDeleting.value = false
   }
 }
 
@@ -152,48 +323,111 @@ watch(
       <button type="button" class="ghost-btn" @click="searchQuery = ''">清除搜索</button>
     </div>
 
-    <div v-else class="track-table">
+    <div v-else class="track-table" :class="{ 'has-selection': selectedCount > 0 }">
       <div class="track-row track-row--head">
-        <span class="col-index">#</span>
+        <span class="col-index">
+          <input
+            type="checkbox"
+            class="row-checkbox"
+            :checked="isAllSelected"
+            :indeterminate="selectedCount > 0 && !isAllSelected"
+            aria-label="全选"
+            @change="toggleSelectAll"
+          />
+        </span>
         <span class="col-title">曲目</span>
+        <span class="col-quality">音质</span>
         <span class="col-duration">时长</span>
       </div>
 
-      <div v-for="(track, index) in filteredTracks" :key="track.hash" class="track-row">
-        <span class="col-index">{{ index + 1 }}</span>
+      <div class="track-list-scroll">
+        <div
+          v-for="(track, index) in filteredTracks"
+          :key="track.hash"
+          class="track-row"
+          :class="{ 'is-selected': isSelected(track.hash) }"
+          @contextmenu.prevent="openContextMenu($event, track)"
+        >
+          <span class="col-index">
+            <span class="index-num">{{ index + 1 }}</span>
+            <input
+              type="checkbox"
+              class="row-checkbox row-checkbox--item"
+              :checked="isSelected(track.hash)"
+              :aria-label="`选择 ${track.title}`"
+              @click="toggleOne(track.hash, index, $event.shiftKey)"
+            />
+          </span>
 
-        <div class="col-title">
-          <img
-            v-if="track.cover_hash"
-            class="track-thumb"
-            :src="getCoverUrl(track.cover_hash)"
-            :alt="track.title"
-            loading="lazy"
-          />
-          <div v-else class="track-thumb track-thumb--placeholder" aria-hidden="true">
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M9 18V5l12-2v13" />
-              <circle cx="6" cy="18" r="3" />
-              <circle cx="18" cy="16" r="3" />
-            </svg>
+          <div class="col-title">
+            <img
+              v-if="track.cover_hash"
+              class="track-thumb"
+              :src="getCoverUrl(track.cover_hash)"
+              :alt="track.title"
+              loading="lazy"
+            />
+            <div v-else class="track-thumb track-thumb--placeholder" aria-hidden="true">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+
+            <div class="track-text">
+              <span class="track-name">{{ track.title }}</span>
+              <span class="track-artist">{{ formatTrackMeta(track) }}</span>
+            </div>
           </div>
 
-          <div class="track-text">
-            <span class="track-name">{{ track.title }}</span>
-            <span class="track-artist">{{ formatTrackMeta(track) }}</span>
+          <div class="col-quality">
+            <span class="format-badge">{{ formatAudioFormat(track.mime_type) }}</span>
+            <span v-if="formatBitrate(track.bitrate)" class="bitrate-text">
+              {{ formatBitrate(track.bitrate) }}
+            </span>
           </div>
+
+          <span class="col-duration">{{ formatDuration(track.duration) }}</span>
         </div>
-
-        <span class="col-duration">{{ formatDuration(track.duration) }}</span>
       </div>
     </div>
+
+    <TrackContextMenu
+      :visible="contextMenu.visible"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      mode="library"
+      :selected-count="contextMenu.targets.length"
+      @close="closeContextMenu"
+      @edit="handleEditFromMenu"
+      @add-to-playlist="handleAddToPlaylistFromMenu"
+      @delete-from-library="handleDeleteFromMenu"
+      @clear-selection="handleClearSelectionFromMenu"
+    />
+
+    <EditTrackDialog
+      v-model:open="isEditDialogOpen"
+      :track="editingTrack"
+      @updated="handleTrackUpdated"
+    />
+
+    <ConfirmDialog
+      v-model:open="isDeleteDialogOpen"
+      title="从音乐库删除"
+      :message="deleteConfirmMessage"
+      confirm-text="删除"
+      :loading="isDeleting"
+      :error="deleteError"
+      @confirm="confirmDeleteTracks"
+    />
   </section>
 </template>
 
@@ -201,9 +435,11 @@ watch(
 .library-page {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
   width: 100%;
-  padding: 28px 32px 40px;
+  height: 100%;
+  padding: 28px 32px 24px;
+  overflow: hidden;
   user-select: none;
 }
 
@@ -213,6 +449,7 @@ watch(
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px;
+  flex-shrink: 0;
 }
 
 .library-title-group {
@@ -344,6 +581,8 @@ watch(
 .track-table {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-height: 0;
   border-radius: 12px;
   background-color: var(--color-surface);
   border: 1px solid var(--color-border);
@@ -351,19 +590,37 @@ watch(
   overflow: hidden;
 }
 
+.track-list-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
 .track-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 68px;
+  grid-template-columns: 44px minmax(0, 1fr) 136px 68px;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
   font-size: 13px;
   color: var(--color-text);
   border-top: 1px solid var(--color-border);
+  flex-shrink: 0;
   transition: background-color 0.12s ease;
 }
 
-.track-row:first-child {
+.track-row--head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  border-top: none;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.track-list-scroll .track-row:first-child {
   border-top: none;
 }
 
@@ -371,16 +628,37 @@ watch(
   background-color: var(--color-hover);
 }
 
-.track-row--head {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-text-muted);
+.track-row.is-selected {
+  background-color: var(--color-accent-soft);
 }
 
 .col-index {
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.row-checkbox {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--color-accent);
+  cursor: default;
+}
+
+.row-checkbox--item {
+  display: none;
+}
+
+.track-table.has-selection .index-num,
+.track-row:hover .index-num {
+  display: none;
+}
+
+.track-table.has-selection .row-checkbox--item,
+.track-row:hover .row-checkbox--item {
+  display: block;
 }
 
 .col-title {
@@ -433,6 +711,33 @@ watch(
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.col-quality {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-text-muted);
+}
+
+.format-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.bitrate-text {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .col-duration {

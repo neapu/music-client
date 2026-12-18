@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS } from '../../../shared/settings'
 import { useSettings } from '../composables/useSettings'
-import type { Playlist, PlaylistDetail, Track } from './types'
+import type { Playlist, PlaylistDetail, Track, TrackPatch } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -58,6 +58,20 @@ export async function fetchTracks(): Promise<Track[]> {
   return requestJson<Track[]>('/api/v1/tracks')
 }
 
+export async function updateTrack(hash: string, patch: TrackPatch): Promise<Track> {
+  return requestJson<Track>(`/api/v1/tracks/${encodeURIComponent(hash)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch)
+  })
+}
+
+export async function deleteTrack(hash: string): Promise<void> {
+  await requestJson<void>(`/api/v1/tracks/${encodeURIComponent(hash)}`, {
+    method: 'DELETE'
+  })
+}
+
 export async function fetchPlaylists(): Promise<Playlist[]> {
   return requestJson<Playlist[]>('/api/v1/playlists')
 }
@@ -85,5 +99,33 @@ export async function renamePlaylist(id: number, name: string): Promise<Playlist
 export async function deletePlaylist(id: number): Promise<void> {
   await requestJson<void>(`/api/v1/playlists/${id}`, {
     method: 'DELETE'
+  })
+}
+
+export async function addTrackToPlaylist(
+  playlistId: number,
+  hash: string
+): Promise<PlaylistDetail> {
+  return requestJson<PlaylistDetail>(`/api/v1/playlists/${playlistId}/tracks`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hash })
+  })
+}
+
+export async function removeTrackFromPlaylist(playlistId: number, hash: string): Promise<void> {
+  await requestJson<void>(`/api/v1/playlists/${playlistId}/tracks/${encodeURIComponent(hash)}`, {
+    method: 'DELETE'
+  })
+}
+
+export async function reorderPlaylistTracks(
+  playlistId: number,
+  hashes: string[]
+): Promise<PlaylistDetail> {
+  return requestJson<PlaylistDetail>(`/api/v1/playlists/${playlistId}/tracks`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hashes })
   })
 }

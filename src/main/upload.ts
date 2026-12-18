@@ -292,6 +292,30 @@ export async function selectCoverImage(
   }
 }
 
+export async function uploadCoverDataUrl(coverDataUrl: string): Promise<string> {
+  const decoded = decodeDataUrl(coverDataUrl)
+  if (!decoded) {
+    throw new Error('不支持的封面图片格式')
+  }
+  if (decoded.buffer.length > MAX_COVER_BYTES) {
+    throw new Error('封面图片不能超过 10 MiB')
+  }
+
+  const baseUrl = getApiBaseUrl()
+  const computedCoverHash = createHash('sha256').update(decoded.buffer).digest('hex')
+  const coverUrl = `${baseUrl}/api/v1/covers?hash=${computedCoverHash}`
+  const coverRes = await postBinaryStream(
+    coverUrl,
+    decoded.mimeType,
+    decoded.buffer.length,
+    decoded.buffer
+  )
+  if (coverRes.status !== 200 && coverRes.status !== 201) {
+    throw new Error(parseErrorMessage(coverRes.text, `上传封面失败 (${coverRes.status})`))
+  }
+  return computedCoverHash
+}
+
 export async function uploadTrackToServer(payload: UploadTrackPayload): Promise<UploadTrackResult> {
   const title = payload.title.trim()
   if (!title) {
@@ -307,24 +331,7 @@ export async function uploadTrackToServer(payload: UploadTrackPayload): Promise<
   let coverHash: string | undefined
 
   if (payload.coverDataUrl) {
-    const decoded = decodeDataUrl(payload.coverDataUrl)
-    if (decoded) {
-      if (decoded.buffer.length > MAX_COVER_BYTES) {
-        throw new Error('封面图片不能超过 10 MiB')
-      }
-      const computedCoverHash = createHash('sha256').update(decoded.buffer).digest('hex')
-      const coverUrl = `${baseUrl}/api/v1/covers?hash=${computedCoverHash}`
-      const coverRes = await postBinaryStream(
-        coverUrl,
-        decoded.mimeType,
-        decoded.buffer.length,
-        decoded.buffer
-      )
-      if (coverRes.status !== 200 && coverRes.status !== 201) {
-        throw new Error(parseErrorMessage(coverRes.text, `上传封面失败 (${coverRes.status})`))
-      }
-      coverHash = computedCoverHash
-    }
+    coverHash = await uploadCoverDataUrl(payload.coverDataUrl)
   }
 
   const fileHash = await computeFileSha256(payload.filePath)

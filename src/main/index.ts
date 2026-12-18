@@ -9,6 +9,7 @@ import {
   parseAudioFiles,
   selectAndParseAudioFiles,
   selectCoverImage,
+  uploadCoverDataUrl,
   uploadTrackToServer
 } from './upload'
 import type { AppSettings } from '../shared/settings'
@@ -177,6 +178,10 @@ function registerSettingsIpc(): void {
 
   ipcMain.handle('upload:select-cover', (event) => {
     return selectCoverImage(BrowserWindow.fromWebContents(event.sender))
+  })
+
+  ipcMain.handle('upload:cover', (_event, coverDataUrl: string) => {
+    return uploadCoverDataUrl(coverDataUrl)
   })
 
   ipcMain.handle('upload:track', (_event, payload: UploadTrackPayload) => {

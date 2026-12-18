@@ -10,6 +10,13 @@ export interface Track {
   created_at: string
 }
 
+export interface TrackPatch {
+  title?: string
+  artist?: string
+  album?: string | null
+  cover_hash?: string | null
+}
+
 export interface Playlist {
   id: number
   name: string

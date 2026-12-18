@@ -45,6 +45,7 @@ export interface UploadAPI {
   parseAudioPaths: (filePaths: string[]) => Promise<ParsedAudioFile[]>
   getPathForFile: (file: File) => string
   selectCover: () => Promise<SelectedCoverImage | null>
+  uploadCover: (coverDataUrl: string) => Promise<string>
   uploadTrack: (payload: UploadTrackPayload) => Promise<UploadTrackResult>
 }
 
@@ -85,6 +86,7 @@ const api: CustomAPI = {
     parseAudioPaths: (filePaths) => ipcRenderer.invoke('upload:parse-audio-paths', filePaths),
     getPathForFile: (file) => webUtils.getPathForFile(file),
     selectCover: () => ipcRenderer.invoke('upload:select-cover'),
+    uploadCover: (coverDataUrl) => ipcRenderer.invoke('upload:cover', coverDataUrl),
     uploadTrack: (payload) => ipcRenderer.invoke('upload:track', payload)
   }
 }

@@ -3,6 +3,7 @@ import { onMounted } from 'vue'
 import TitleBar from './components/TitleBar.vue'
 import Sidebar from './components/Sidebar.vue'
 import PlayerBar from './components/PlayerBar.vue'
+import ToastHost from './components/ToastHost.vue'
 import { useSettings } from './composables/useSettings'
 
 const { settings, backgroundUrl, initSettings } = useSettings()
@@ -32,6 +33,7 @@ onMounted(() => {
       </main>
     </div>
     <PlayerBar class="app-chrome" />
+    <ToastHost />
   </div>
 </template>
 
