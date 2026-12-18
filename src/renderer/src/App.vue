@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import TitleBar from './components/TitleBar.vue'
+import PlayerBar from './components/PlayerBar.vue'
 </script>
 
 <template>
   <div class="app-shell">
     <TitleBar />
     <main class="app-content"></main>
+    <PlayerBar />
   </div>
 </template>
 
