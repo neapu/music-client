@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import TitleBar from './components/TitleBar.vue'
-import Sidebar, { type NavKey } from './components/Sidebar.vue'
+import Sidebar from './components/Sidebar.vue'
 import PlayerBar from './components/PlayerBar.vue'
-
-const activeNav = ref<NavKey>('library')
 </script>
 
 <template>
   <div class="app-shell">
     <TitleBar />
     <div class="app-body">
-      <Sidebar v-model:active-key="activeNav" />
-      <main class="app-content"></main>
+      <Sidebar />
+      <main class="app-content">
+        <RouterView />
+      </main>
     </div>
     <PlayerBar />
   </div>

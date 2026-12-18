@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-
-export type NavKey = 'library' | 'upload' | 'settings' | `playlist:${string}`
+import { useRoute, useRouter } from 'vue-router'
 
 interface PlaylistItem {
   id: string
   name: string
 }
 
-const activeKey = defineModel<NavKey>('activeKey', { default: 'library' })
+const route = useRoute()
+const router = useRouter()
 const isCollapsed = ref(false)
 
 const playlists = ref<PlaylistItem[]>([
@@ -22,10 +22,10 @@ const playlists = ref<PlaylistItem[]>([
   { id: '8', name: '电子氛围' }
 ])
 
-const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string }> = [
-  { key: 'library', label: '音乐库' },
-  { key: 'upload', label: '上传音乐' },
-  { key: 'settings', label: '设置' }
+const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string; to: string }> = [
+  { key: 'library', label: '音乐库', to: '/library' },
+  { key: 'upload', label: '上传音乐', to: '/upload' },
+  { key: 'settings', label: '设置', to: '/settings' }
 ]
 </script>
 
@@ -39,9 +39,9 @@ const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string 
           :key="item.key"
           type="button"
           class="nav-item"
-          :class="{ 'is-active': activeKey === item.key }"
+          :class="{ 'is-active': route.name === item.key }"
           :title="isCollapsed ? item.label : undefined"
-          @click="activeKey = item.key"
+          @click="router.push(item.to)"
         >
           <!-- 音乐库 -->
           <svg
@@ -129,9 +129,9 @@ const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string 
           type="button"
           role="listitem"
           class="nav-item playlist-item"
-          :class="{ 'is-active': activeKey === `playlist:${playlist.id}` }"
+          :class="{ 'is-active': route.name === 'playlist' && route.params.id === playlist.id }"
           :title="isCollapsed ? playlist.name : undefined"
-          @click="activeKey = `playlist:${playlist.id}`"
+          @click="router.push(`/playlist/${playlist.id}`)"
         >
           <svg
             class="nav-icon"
