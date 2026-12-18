@@ -133,3 +133,84 @@ export async function reorderPlaylistTracks(
     body: JSON.stringify({ hashes })
   })
 }
+
+export async function fetchTrackLyrics(hash: string): Promise<string | null> {
+  const url = `${getApiBaseUrl()}/api/v1/tracks/${encodeURIComponent(hash)}/lyrics`
+  const response = await window.api.http.request({ url, method: 'GET' })
+
+  if (response.status === 404) {
+    return null
+  }
+  if (!response.ok) {
+    let message = `获取歌词失败 (${response.status})`
+    try {
+      const data = JSON.parse(response.text) as { error?: string }
+      if (data?.error) message = data.error
+    } catch {
+      // ignore
+    }
+    throw new ApiError(response.status, message)
+  }
+
+  return response.text
+}
+
+export async function saveTrackLyrics(hash: string, lyrics: string): Promise<void> {
+  const url = `${getApiBaseUrl()}/api/v1/tracks/${encodeURIComponent(hash)}/lyrics`
+  const response = await window.api.http.request({
+    url,
+    method: 'PUT',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: lyrics
+  })
+
+  if (!response.ok) {
+    let message = `保存歌词失败 (${response.status})`
+    try {
+      const data = JSON.parse(response.text) as { error?: string }
+      if (data?.error) message = data.error
+    } catch {
+      // ignore
+    }
+    throw new ApiError(response.status, message)
+  }
+}
+
+export async function deleteTrackLyrics(hash: string): Promise<void> {
+  await requestJson<void>(`/api/v1/tracks/${encodeURIComponent(hash)}/lyrics`, {
+    method: 'DELETE'
+  })
+}
+
+export interface OnlineLyricsResult {
+  id: number
+  trackName: string
+  artistName: string
+  albumName: string
+  duration: number
+  instrumental: boolean
+  plainLyrics: string | null
+  syncedLyrics: string | null
+}
+
+export async function searchOnlineLyrics(query: string): Promise<OnlineLyricsResult[]> {
+  const trimmed = query.trim()
+  if (!trimmed) return []
+
+  const params = new URLSearchParams({ q: trimmed })
+  const url = `https://lrclib.net/api/search?${params.toString()}`
+  const response = await window.api.http.request({
+    url,
+    method: 'GET',
+    headers: {
+      'User-Agent': 'music-client/1.0.0'
+    }
+  })
+
+  if (!response.ok) {
+    throw new ApiError(response.status, `在线搜索歌词失败 (${response.status})`)
+  }
+
+  const parsed = JSON.parse(response.text) as OnlineLyricsResult[]
+  return parsed.filter((item) => Boolean(item.syncedLyrics || item.plainLyrics))
+}

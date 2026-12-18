@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { getCoverUrl } from '../api/client'
 import { usePlayer } from '../composables/usePlayer'
 import { formatDuration } from '../utils/format'
+import NowPlayingOverlay from './NowPlayingOverlay.vue'
 import PlayQueuePopover from './PlayQueuePopover.vue'
 
 const {
@@ -26,8 +27,14 @@ const {
 } = usePlayer()
 
 const isQueueOpen = ref(false)
+const isNowPlayingOpen = ref(false)
 const isSeeking = ref(false)
 const seekingTime = ref(0)
+
+const handleToggleNowPlaying = (): void => {
+  if (!currentTrack.value) return
+  isNowPlayingOpen.value = !isNowPlayingOpen.value
+}
 
 const displayedTime = computed(() => (isSeeking.value ? seekingTime.value : currentTime.value))
 
@@ -74,7 +81,15 @@ const handleVolumeChange = (event: Event): void => {
   <footer class="player-bar" aria-label="播放控制栏">
     <!-- Left: Track Info -->
     <div class="player-track">
-      <div class="track-cover" aria-hidden="true">
+      <button
+        type="button"
+        class="track-cover"
+        :class="{ 'is-interactive': Boolean(currentTrack) }"
+        :disabled="!currentTrack"
+        :aria-label="isNowPlayingOpen ? '收起播放页' : '展开播放页'"
+        :title="currentTrack ? (isNowPlayingOpen ? '收起播放页' : '展开播放页') : undefined"
+        @click="handleToggleNowPlaying"
+      >
         <img
           v-if="coverUrl"
           :src="coverUrl"
@@ -89,12 +104,26 @@ const handleVolumeChange = (event: Event): void => {
           stroke-width="1.8"
           stroke-linecap="round"
           stroke-linejoin="round"
+          aria-hidden="true"
         >
           <path d="M9 18V5l12-2v13" />
           <circle cx="6" cy="18" r="3" />
           <circle cx="18" cy="16" r="3" />
         </svg>
-      </div>
+        <span v-if="currentTrack" class="cover-hover-mask" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path v-if="!isNowPlayingOpen" d="m18 15-6-6-6 6" />
+            <path v-else d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
+      </button>
 
       <div class="track-meta">
         <div class="track-title" :title="currentTrack?.title">
@@ -335,6 +364,7 @@ const handleVolumeChange = (event: Event): void => {
       </div>
     </div>
 
+    <NowPlayingOverlay v-model:open="isNowPlayingOpen" />
     <PlayQueuePopover v-model:open="isQueueOpen" />
   </footer>
 </template>
@@ -362,17 +392,41 @@ const handleVolumeChange = (event: Event): void => {
 }
 
 .track-cover {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 48px;
   height: 48px;
+  padding: 0;
   border-radius: 8px;
   background: linear-gradient(135deg, rgba(29, 185, 84, 0.22), rgba(255, 255, 255, 0.06));
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
   overflow: hidden;
   flex-shrink: 0;
+  cursor: default;
+}
+
+.cover-hover-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.45);
+  color: #ffffff;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.cover-hover-mask svg {
+  width: 18px;
+  height: 18px;
+}
+
+.track-cover.is-interactive:hover .cover-hover-mask {
+  opacity: 1;
 }
 
 .track-cover-img {

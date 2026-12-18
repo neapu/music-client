@@ -30,6 +30,7 @@ const currentTrack = computed<Track | null>(() => {
 
 let audioInstance: SinkCapableAudioElement | null = null
 let outputWatcherInitialized = false
+let loadToken = 0
 
 async function applySinkIdToAudio(
   audio: SinkCapableAudioElement,
@@ -60,65 +61,76 @@ async function applySinkIdToAudio(
   }
 }
 
-function getAudio(): SinkCapableAudioElement {
-  if (audioInstance) return audioInstance
+function disposeAudio(audio: SinkCapableAudioElement | null): void {
+  if (!audio) return
+  try {
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.load()
+  } catch {
+    // ignore cleanup errors
+  }
+}
 
+function createAudioElement(): SinkCapableAudioElement {
   const audio: SinkCapableAudioElement = new Audio()
-  audio.preload = 'metadata'
+  audio.preload = 'auto'
   audio.volume = volume.value / 100
   audio.muted = isMuted.value
 
-  const { settings } = useSettings()
-  if (settings.value.outputDeviceId && settings.value.outputDeviceId !== 'default') {
-    void applySinkIdToAudio(audio, settings.value.outputDeviceId)
-  }
-
   audio.addEventListener('timeupdate', () => {
+    if (audio !== audioInstance) return
     currentTime.value = audio.currentTime
   })
 
   audio.addEventListener('loadedmetadata', () => {
+    if (audio !== audioInstance) return
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       duration.value = audio.duration
     }
   })
 
   audio.addEventListener('durationchange', () => {
+    if (audio !== audioInstance) return
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       duration.value = audio.duration
     }
   })
 
   audio.addEventListener('playing', () => {
+    if (audio !== audioInstance) return
     isPlaying.value = true
     isLoading.value = false
   })
 
   audio.addEventListener('pause', () => {
+    if (audio !== audioInstance) return
     isPlaying.value = false
   })
 
   audio.addEventListener('waiting', () => {
+    if (audio !== audioInstance) return
     isLoading.value = true
   })
 
   audio.addEventListener('canplay', () => {
+    if (audio !== audioInstance) return
     isLoading.value = false
   })
 
   audio.addEventListener('ended', () => {
+    if (audio !== audioInstance) return
     handleTrackEnded()
   })
 
   audio.addEventListener('error', () => {
-    if (!currentTrack.value) return
+    if (audio !== audioInstance || !currentTrack.value) return
     isPlaying.value = false
     isLoading.value = false
     const { showToast } = useToast()
     showToast(`播放「${currentTrack.value.title}」失败`, 'error')
   })
 
-  audioInstance = audio
   return audio
 }
 
@@ -131,10 +143,11 @@ function pickRandomIndex(length: number, excludeIndex: number): number {
   return next
 }
 
-async function startPlayback(audio: HTMLAudioElement): Promise<void> {
+async function startPlayback(audio: SinkCapableAudioElement): Promise<void> {
   try {
     await audio.play()
   } catch (error) {
+    if (audio !== audioInstance) return
     if (error instanceof DOMException && error.name === 'AbortError') {
       return
     }
@@ -143,28 +156,47 @@ async function startPlayback(audio: HTMLAudioElement): Promise<void> {
   }
 }
 
-function loadAndPlayIndex(index: number, autoplay = true): void {
+async function loadAndPlayIndex(index: number, autoplay = true): Promise<void> {
   if (index < 0 || index >= queue.value.length) return
+  const token = ++loadToken
   const track = queue.value[index]
-  const audio = getAudio()
+
+  const previous = audioInstance
+  audioInstance = null
+  disposeAudio(previous)
 
   currentIndex.value = index
   currentTime.value = 0
   duration.value = track.duration > 0 ? track.duration : 0
+  isPlaying.value = false
   isLoading.value = autoplay
+
+  const audio = createAudioElement()
+  audioInstance = audio
+
+  const { settings } = useSettings()
+  const deviceId = settings.value.outputDeviceId
+  if (deviceId && deviceId !== 'default') {
+    await applySinkIdToAudio(audio, deviceId)
+    if (token !== loadToken || audio !== audioInstance) {
+      disposeAudio(audio)
+      return
+    }
+  }
 
   audio.src = getStreamUrl(track.hash)
   audio.load()
 
   if (autoplay) {
-    void startPlayback(audio)
+    await startPlayback(audio)
   } else {
     isPlaying.value = false
   }
 }
 
 function handleTrackEnded(): void {
-  const audio = getAudio()
+  const audio = audioInstance
+  if (!audio) return
 
   if (stopAfterCurrent.value) {
     stopAfterCurrent.value = false
@@ -191,14 +223,14 @@ function handleTrackEnded(): void {
       ? pickRandomIndex(queue.value.length, currentIndex.value)
       : (currentIndex.value + 1) % queue.value.length
 
-  loadAndPlayIndex(nextIndex, true)
+  void loadAndPlayIndex(nextIndex, true)
 }
 
 function stopAndReset(): void {
-  const audio = getAudio()
-  audio.pause()
-  audio.removeAttribute('src')
-  audio.load()
+  loadToken += 1
+  const previous = audioInstance
+  audioInstance = null
+  disposeAudio(previous)
   queue.value = []
   currentIndex.value = -1
   isPlaying.value = false
@@ -251,48 +283,49 @@ export function usePlayer(): UsePlayerReturn {
   }
 
   async function applyOutputDevice(deviceId: string): Promise<boolean> {
-    const audio = getAudio()
-    return applySinkIdToAudio(audio, deviceId)
+    if (!audioInstance) {
+      return true
+    }
+    return applySinkIdToAudio(audioInstance, deviceId)
   }
+
   function playFromList(tracks: Track[], startHash: string): void {
     if (tracks.length === 0) return
     const targetIndex = tracks.findIndex((t) => t.hash === startHash)
     if (targetIndex === -1) return
 
-    const audio = getAudio()
-    if (currentTrack.value?.hash === startHash) {
+    if (currentTrack.value?.hash === startHash && audioInstance) {
       queue.value = [...tracks]
       currentIndex.value = targetIndex
       if (isPlaying.value) {
-        audio.currentTime = 0
+        audioInstance.currentTime = 0
         currentTime.value = 0
       } else {
-        void startPlayback(audio)
+        void startPlayback(audioInstance)
       }
       return
     }
 
     queue.value = [...tracks]
-    loadAndPlayIndex(targetIndex, true)
+    void loadAndPlayIndex(targetIndex, true)
   }
 
   function playAtIndex(index: number): void {
     if (index < 0 || index >= queue.value.length) return
-    loadAndPlayIndex(index, true)
+    void loadAndPlayIndex(index, true)
   }
 
   function togglePlay(): void {
-    if (!currentTrack.value) {
+    if (!currentTrack.value || !audioInstance) {
       if (queue.value.length > 0) {
-        loadAndPlayIndex(0, true)
+        void loadAndPlayIndex(0, true)
       }
       return
     }
-    const audio = getAudio()
     if (isPlaying.value) {
-      audio.pause()
+      audioInstance.pause()
     } else {
-      void startPlayback(audio)
+      void startPlayback(audioInstance)
     }
   }
 
@@ -302,14 +335,13 @@ export function usePlayer(): UsePlayerReturn {
       playMode.value === 'shuffle'
         ? pickRandomIndex(queue.value.length, currentIndex.value)
         : (currentIndex.value + 1) % queue.value.length
-    loadAndPlayIndex(nextIndex, true)
+    void loadAndPlayIndex(nextIndex, true)
   }
 
   function playPrev(): void {
     if (queue.value.length === 0) return
-    const audio = getAudio()
-    if (audio.currentTime > 3 && queue.value.length > 0) {
-      audio.currentTime = 0
+    if (audioInstance && audioInstance.currentTime > 3 && queue.value.length > 0) {
+      audioInstance.currentTime = 0
       currentTime.value = 0
       return
     }
@@ -317,33 +349,36 @@ export function usePlayer(): UsePlayerReturn {
       playMode.value === 'shuffle'
         ? pickRandomIndex(queue.value.length, currentIndex.value)
         : (currentIndex.value - 1 + queue.value.length) % queue.value.length
-    loadAndPlayIndex(prevIndex, true)
+    void loadAndPlayIndex(prevIndex, true)
   }
 
   function seek(seconds: number): void {
-    if (!currentTrack.value) return
-    const audio = getAudio()
+    if (!currentTrack.value || !audioInstance) return
     const max = duration.value > 0 ? duration.value : 0
     const clamped = Math.max(0, Math.min(seconds, max))
-    audio.currentTime = clamped
+    audioInstance.currentTime = clamped
     currentTime.value = clamped
   }
 
   function setVolume(nextVolume: number): void {
     const clamped = Math.max(0, Math.min(100, Math.round(nextVolume)))
     volume.value = clamped
-    const audio = getAudio()
-    audio.volume = clamped / 100
+    if (audioInstance) {
+      audioInstance.volume = clamped / 100
+    }
     if (clamped > 0 && isMuted.value) {
       isMuted.value = false
-      audio.muted = false
+      if (audioInstance) {
+        audioInstance.muted = false
+      }
     }
   }
 
   function toggleMute(): void {
     isMuted.value = !isMuted.value
-    const audio = getAudio()
-    audio.muted = isMuted.value
+    if (audioInstance) {
+      audioInstance.muted = isMuted.value
+    }
   }
 
   function cyclePlayMode(): void {
@@ -372,7 +407,7 @@ export function usePlayer(): UsePlayerReturn {
       currentIndex.value -= 1
     } else if (index === currentIndex.value) {
       const nextIndex = Math.min(index, nextQueue.length - 1)
-      loadAndPlayIndex(nextIndex, wasPlaying)
+      void loadAndPlayIndex(nextIndex, wasPlaying)
     }
   }
 
@@ -401,7 +436,7 @@ export function usePlayer(): UsePlayerReturn {
     queue.value = nextQueue
     if (currentHash && hashSet.has(currentHash)) {
       const nextIndex = Math.min(currentIndex.value, nextQueue.length - 1)
-      loadAndPlayIndex(Math.max(0, nextIndex), wasPlaying)
+      void loadAndPlayIndex(Math.max(0, nextIndex), wasPlaying)
     } else if (currentHash) {
       currentIndex.value = nextQueue.findIndex((item) => item.hash === currentHash)
     }
