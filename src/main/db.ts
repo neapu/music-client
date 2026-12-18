@@ -1,0 +1,150 @@
+import { app } from 'electron'
+import { existsSync, mkdirSync } from 'fs'
+import { basename, join } from 'path'
+import { DatabaseSync } from 'node:sqlite'
+import { DEFAULT_SETTINGS, VALID_THEMES, type AppSettings, type ThemeId } from '../shared/settings'
+
+let db: DatabaseSync | null = null
+
+export function getDataDir(): string {
+  return app.isPackaged ? app.getPath('userData') : join(app.getAppPath(), '.data')
+}
+
+export function getBackgroundDir(): string {
+  return join(getDataDir(), 'background')
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function ensureDirectories(): { dataDir: string; backgroundDir: string } {
+  const dataDir = getDataDir()
+  const backgroundDir = getBackgroundDir()
+  mkdirSync(dataDir, { recursive: true })
+  mkdirSync(backgroundDir, { recursive: true })
+  return { dataDir, backgroundDir }
+}
+
+function getDb(): DatabaseSync {
+  if (db) return db
+
+  const { dataDir } = ensureDirectories()
+  const dbPath = join(dataDir, 'music-client.db')
+  const instance = new DatabaseSync(dbPath)
+
+  instance.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `)
+
+  db = instance
+  return instance
+}
+
+export function initDatabase(): void {
+  getDb()
+}
+
+export function closeDatabase(): void {
+  if (db) {
+    db.close()
+    db = null
+  }
+}
+
+export function getSettings(): AppSettings {
+  const instance = getDb()
+  const rows = instance.prepare('SELECT key, value FROM settings').all() as Array<{
+    key: string
+    value: string
+  }>
+
+  const result: AppSettings = { ...DEFAULT_SETTINGS }
+
+  for (const row of rows) {
+    switch (row.key) {
+      case 'serverUrl':
+        result.serverUrl = row.value
+        break
+      case 'theme':
+        if (VALID_THEMES.has(row.value as ThemeId)) {
+          result.theme = row.value as ThemeId
+        }
+        break
+      case 'backgroundImage': {
+        const filename = basename(row.value)
+        if (filename && existsSync(join(getBackgroundDir(), filename))) {
+          result.backgroundImage = filename
+        }
+        break
+      }
+      case 'backgroundBlur': {
+        const parsed = Number(row.value)
+        if (Number.isFinite(parsed)) {
+          result.backgroundBlur = clamp(Math.round(parsed), 0, 40)
+        }
+        break
+      }
+      case 'backgroundOpacity': {
+        const parsed = Number(row.value)
+        if (Number.isFinite(parsed)) {
+          result.backgroundOpacity = clamp(Math.round(parsed), 0, 100)
+        }
+        break
+      }
+    }
+  }
+
+  return result
+}
+
+export function updateSettings(partial: Partial<AppSettings>): AppSettings {
+  const instance = getDb()
+  const current = getSettings()
+
+  const next: AppSettings = {
+    serverUrl: typeof partial.serverUrl === 'string' ? partial.serverUrl.trim() : current.serverUrl,
+    theme: partial.theme && VALID_THEMES.has(partial.theme) ? partial.theme : current.theme,
+    backgroundImage:
+      typeof partial.backgroundImage === 'string'
+        ? basename(partial.backgroundImage)
+        : current.backgroundImage,
+    backgroundBlur:
+      typeof partial.backgroundBlur === 'number' && Number.isFinite(partial.backgroundBlur)
+        ? clamp(Math.round(partial.backgroundBlur), 0, 40)
+        : current.backgroundBlur,
+    backgroundOpacity:
+      typeof partial.backgroundOpacity === 'number' && Number.isFinite(partial.backgroundOpacity)
+        ? clamp(Math.round(partial.backgroundOpacity), 0, 100)
+        : current.backgroundOpacity
+  }
+
+  const upsert = instance.prepare(`
+    INSERT INTO settings (key, value, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value = excluded.value,
+      updated_at = excluded.updated_at
+  `)
+
+  const now = Date.now()
+  instance.exec('BEGIN')
+  try {
+    upsert.run('serverUrl', next.serverUrl, now)
+    upsert.run('theme', next.theme, now)
+    upsert.run('backgroundImage', next.backgroundImage, now)
+    upsert.run('backgroundBlur', String(next.backgroundBlur), now)
+    upsert.run('backgroundOpacity', String(next.backgroundOpacity), now)
+    instance.exec('COMMIT')
+  } catch (error) {
+    instance.exec('ROLLBACK')
+    throw error
+  }
+
+  return next
+}

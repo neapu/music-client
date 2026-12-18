@@ -487,8 +487,8 @@ const handleVolumeChange = (event: Event): void => {
     to right,
     var(--color-accent) 0%,
     var(--color-accent) var(--progress, 0%),
-    rgba(255, 255, 255, 0.16) var(--progress, 0%),
-    rgba(255, 255, 255, 0.16) 100%
+    var(--color-slider-track) var(--progress, 0%),
+    var(--color-slider-track) 100%
   );
   pointer-events: none;
 }

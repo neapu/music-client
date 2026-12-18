@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
+import type { AppSettings } from '../shared/settings'
 
 export interface WindowControlsAPI {
   minimize: () => void
@@ -9,8 +10,16 @@ export interface WindowControlsAPI {
   onMaximizedChange: (callback: (maximized: boolean) => void) => () => void
 }
 
+export interface SettingsAPI {
+  get: () => Promise<AppSettings>
+  update: (partial: Partial<AppSettings>) => Promise<AppSettings>
+  selectBackground: () => Promise<AppSettings | null>
+  clearBackground: () => Promise<AppSettings>
+}
+
 export interface CustomAPI {
   window: WindowControlsAPI
+  settings: SettingsAPI
 }
 
 const api: CustomAPI = {
@@ -28,6 +37,12 @@ const api: CustomAPI = {
         ipcRenderer.removeListener('window:maximized-changed', listener)
       }
     }
+  },
+  settings: {
+    get: () => ipcRenderer.invoke('settings:get'),
+    update: (partial) => ipcRenderer.invoke('settings:update', partial),
+    selectBackground: () => ipcRenderer.invoke('settings:select-background'),
+    clearBackground: () => ipcRenderer.invoke('settings:clear-background')
   }
 }
 

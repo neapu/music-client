@@ -1,7 +1,22 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
-import { join } from 'path'
+import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net } from 'electron'
+import { copyFileSync, existsSync, unlinkSync } from 'fs'
+import { basename, extname, join } from 'path'
+import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { closeDatabase, getBackgroundDir, getSettings, initDatabase, updateSettings } from './db'
+import type { AppSettings } from '../shared/settings'
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app-bg',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true
+    }
+  }
+])
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -36,8 +51,6 @@ function createWindow(): void {
     return { action: 'deny' }
   })
 
-  // HMR for renderer base on electron-vite cli.
-  // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -69,6 +82,82 @@ function registerWindowIpc(): void {
   })
 }
 
+function removeBackgroundFile(filename: string): void {
+  if (!filename) return
+  const target = join(getBackgroundDir(), basename(filename))
+  if (existsSync(target)) {
+    unlinkSync(target)
+  }
+}
+
+function registerSettingsIpc(): void {
+  ipcMain.handle('settings:get', () => {
+    return getSettings()
+  })
+
+  ipcMain.handle('settings:update', (_event, partial: Partial<AppSettings>) => {
+    return updateSettings(partial)
+  })
+
+  ipcMain.handle('settings:select-background', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const dialogOptions: Electron.OpenDialogOptions = {
+      title: '选择背景图片',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: '图片文件',
+          extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif']
+        }
+      ]
+    }
+    const result = win
+      ? await dialog.showOpenDialog(win, dialogOptions)
+      : await dialog.showOpenDialog(dialogOptions)
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return null
+    }
+
+    const sourcePath = result.filePaths[0]
+    const ext = extname(sourcePath).toLowerCase() || '.png'
+    const newFilename = `bg-${Date.now()}${ext}`
+    const destPath = join(getBackgroundDir(), newFilename)
+
+    const previous = getSettings().backgroundImage
+    copyFileSync(sourcePath, destPath)
+
+    if (previous && previous !== newFilename) {
+      removeBackgroundFile(previous)
+    }
+
+    return updateSettings({ backgroundImage: newFilename })
+  })
+
+  ipcMain.handle('settings:clear-background', () => {
+    const previous = getSettings().backgroundImage
+    removeBackgroundFile(previous)
+    return updateSettings({ backgroundImage: '' })
+  })
+}
+
+function registerBackgroundProtocol(): void {
+  protocol.handle('app-bg', (request) => {
+    const url = new URL(request.url)
+    const filename = basename(decodeURIComponent(url.pathname))
+    if (!filename) {
+      return new Response('Not Found', { status: 404 })
+    }
+
+    const filePath = join(getBackgroundDir(), filename)
+    if (!existsSync(filePath)) {
+      return new Response('Not Found', { status: 404 })
+    }
+
+    return net.fetch(pathToFileURL(filePath).toString())
+  })
+}
+
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
 
@@ -76,12 +165,19 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
+  initDatabase()
+  registerBackgroundProtocol()
   registerWindowIpc()
+  registerSettingsIpc()
   createWindow()
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('will-quit', () => {
+  closeDatabase()
 })
 
 app.on('window-all-closed', () => {

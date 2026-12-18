@@ -371,17 +371,4 @@ const fixedItems: Array<{ key: 'library' | 'upload' | 'settings'; label: string;
 .playlist-scroll::-webkit-scrollbar {
   width: 4px;
 }
-
-.playlist-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.playlist-scroll::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 999px;
-}
-
-.playlist-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.24);
-}
 </style>
