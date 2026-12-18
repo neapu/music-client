@@ -22,6 +22,10 @@ export function getCoverUrl(coverHash: string): string {
   return `${getApiBaseUrl()}/api/v1/covers/${encodeURIComponent(coverHash)}`
 }
 
+export function getStreamUrl(hash: string): string {
+  return `${getApiBaseUrl()}/api/v1/tracks/${encodeURIComponent(hash)}/stream`
+}
+
 async function requestJson<T>(
   path: string,
   options?: { method?: string; headers?: Record<string, string>; body?: string }

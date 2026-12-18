@@ -1,29 +1,46 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { getCoverUrl } from '../api/client'
+import { usePlayer } from '../composables/usePlayer'
+import { formatDuration } from '../utils/format'
+import PlayQueuePopover from './PlayQueuePopover.vue'
 
-type PlayMode = 'list' | 'single' | 'shuffle'
+const {
+  queue,
+  currentTrack,
+  isPlaying,
+  currentTime,
+  duration,
+  volume,
+  isMuted,
+  playMode,
+  stopAfterCurrent,
+  togglePlay,
+  playNext,
+  playPrev,
+  seek,
+  setVolume,
+  toggleMute,
+  cyclePlayMode,
+  toggleStopAfterCurrent
+} = usePlayer()
 
-const isPlaying = ref(false)
-const playMode = ref<PlayMode>('list')
-const stopAfterCurrent = ref(false)
-const isMuted = ref(false)
+const isQueueOpen = ref(false)
+const isSeeking = ref(false)
+const seekingTime = ref(0)
 
-const currentTime = ref(84)
-const duration = ref(225)
-const volume = ref(72)
+const displayedTime = computed(() => (isSeeking.value ? seekingTime.value : currentTime.value))
 
 const progressPercent = computed(() => {
   if (duration.value <= 0) return 0
-  return Math.min(100, Math.max(0, (currentTime.value / duration.value) * 100))
+  return Math.min(100, Math.max(0, (displayedTime.value / duration.value) * 100))
 })
 
 const effectiveVolume = computed(() => (isMuted.value ? 0 : volume.value))
 
-const formatTime = (seconds: number): string => {
-  const mins = Math.floor(seconds / 60)
-  const secs = Math.floor(seconds % 60)
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-}
+const coverUrl = computed(() =>
+  currentTrack.value?.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
+)
 
 const playModeLabel = computed(() => {
   if (playMode.value === 'single') return '单曲循环'
@@ -31,24 +48,25 @@ const playModeLabel = computed(() => {
   return '列表循环'
 })
 
-const cyclePlayMode = (): void => {
-  const order: PlayMode[] = ['list', 'single', 'shuffle']
-  const nextIndex = (order.indexOf(playMode.value) + 1) % order.length
-  playMode.value = order[nextIndex]
+const handleSeekInput = (event: Event): void => {
+  if (!currentTrack.value) return
+  isSeeking.value = true
+  seekingTime.value = Number((event.target as HTMLInputElement).value)
 }
 
-const handleSeek = (event: Event): void => {
-  const target = event.target as HTMLInputElement
-  currentTime.value = Number(target.value)
+const handleSeekCommit = (event: Event): void => {
+  if (!currentTrack.value) {
+    isSeeking.value = false
+    return
+  }
+  const value = Number((event.target as HTMLInputElement).value)
+  isSeeking.value = false
+  seek(value)
 }
 
 const handleVolumeChange = (event: Event): void => {
   const target = event.target as HTMLInputElement
-  const nextVolume = Number(target.value)
-  volume.value = nextVolume
-  if (nextVolume > 0 && isMuted.value) {
-    isMuted.value = false
-  }
+  setVolume(Number(target.value))
 }
 </script>
 
@@ -57,7 +75,14 @@ const handleVolumeChange = (event: Event): void => {
     <!-- Left: Track Info -->
     <div class="player-track">
       <div class="track-cover" aria-hidden="true">
+        <img
+          v-if="coverUrl"
+          :src="coverUrl"
+          :alt="currentTrack?.title ?? ''"
+          class="track-cover-img"
+        />
         <svg
+          v-else
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -72,8 +97,12 @@ const handleVolumeChange = (event: Event): void => {
       </div>
 
       <div class="track-meta">
-        <div class="track-title">未在播放</div>
-        <div class="track-artist">选择一首歌曲开始聆听</div>
+        <div class="track-title" :title="currentTrack?.title">
+          {{ currentTrack ? currentTrack.title : '未在播放' }}
+        </div>
+        <div class="track-artist" :title="currentTrack?.artist">
+          {{ currentTrack ? currentTrack.artist || '未知艺术家' : '双击歌曲开始聆听' }}
+        </div>
       </div>
     </div>
 
@@ -123,7 +152,14 @@ const handleVolumeChange = (event: Event): void => {
           </template>
         </button>
 
-        <button type="button" class="icon-btn" aria-label="上一首" title="上一首">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="上一首"
+          title="上一首"
+          :disabled="queue.length === 0"
+          @click="playPrev"
+        >
           <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
             <path
               d="M6 5a1 1 0 0 1 1 1v12a1 1 0 1 1-2 0V6a1 1 0 0 1 1-1Zm12.45 1.15a1 1 0 0 1 .55.89v9.92a1 1 0 0 1-1.55.83l-7.5-4.96a1 1 0 0 1 0-1.66l7.5-4.96a1 1 0 0 1 1-.06Z"
@@ -136,7 +172,8 @@ const handleVolumeChange = (event: Event): void => {
           class="play-btn"
           :aria-label="isPlaying ? '暂停' : '播放'"
           :title="isPlaying ? '暂停' : '播放'"
-          @click="isPlaying = !isPlaying"
+          :disabled="!currentTrack && queue.length === 0"
+          @click="togglePlay"
         >
           <svg v-if="!isPlaying" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M8 5.14v14l11-7-11-7Z" />
@@ -147,7 +184,14 @@ const handleVolumeChange = (event: Event): void => {
           </svg>
         </button>
 
-        <button type="button" class="icon-btn" aria-label="下一首" title="下一首">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="下一首"
+          title="下一首"
+          :disabled="queue.length === 0"
+          @click="playNext"
+        >
           <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
             <path
               d="M18 5a1 1 0 0 0-1 1v12a1 1 0 1 0 2 0V6a1 1 0 0 0-1-1ZM5.55 6.15A1 1 0 0 0 5 7.04v9.92a1 1 0 0 0 1.55.83l7.5-4.96a1 1 0 0 0 0-1.66l-7.5-4.96a1 1 0 0 0-1-.06Z"
@@ -161,7 +205,7 @@ const handleVolumeChange = (event: Event): void => {
           :class="{ 'is-active': stopAfterCurrent }"
           :aria-label="stopAfterCurrent ? '已开启：播放本音轨后停止' : '播放本音轨后停止'"
           :title="stopAfterCurrent ? '已开启：播放本音轨后停止' : '播放本音轨后停止'"
-          @click="stopAfterCurrent = !stopAfterCurrent"
+          @click="toggleStopAfterCurrent"
         >
           <svg
             viewBox="0 0 24 24"
@@ -179,25 +223,36 @@ const handleVolumeChange = (event: Event): void => {
       </div>
 
       <div class="progress-row">
-        <span class="time-label">{{ formatTime(currentTime) }}</span>
+        <span class="time-label">{{ formatDuration(displayedTime) }}</span>
         <div class="slider-wrap" :style="{ '--progress': `${progressPercent}%` }">
           <input
             type="range"
             class="range-input"
             min="0"
-            :max="duration"
-            :value="currentTime"
+            :max="duration || 0"
+            step="0.1"
+            :value="displayedTime"
+            :disabled="!currentTrack || duration <= 0"
             aria-label="播放进度"
-            @input="handleSeek"
+            @input="handleSeekInput"
+            @change="handleSeekCommit"
           />
         </div>
-        <span class="time-label">{{ formatTime(duration) }}</span>
+        <span class="time-label">{{ formatDuration(duration) }}</span>
       </div>
     </div>
 
     <!-- Right: Extra Controls & Volume -->
     <div class="player-actions">
-      <button type="button" class="icon-btn" aria-label="播放列表" title="播放列表">
+      <button
+        type="button"
+        class="icon-btn"
+        :class="{ 'is-active': isQueueOpen }"
+        aria-label="播放列表"
+        title="播放列表"
+        @mousedown.stop
+        @click="isQueueOpen = !isQueueOpen"
+      >
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -221,7 +276,7 @@ const handleVolumeChange = (event: Event): void => {
           class="icon-btn"
           :aria-label="isMuted || volume === 0 ? '取消静音' : '静音'"
           :title="isMuted || volume === 0 ? '取消静音' : '静音'"
-          @click="isMuted = !isMuted"
+          @click="toggleMute"
         >
           <svg
             v-if="effectiveVolume === 0"
@@ -279,6 +334,8 @@ const handleVolumeChange = (event: Event): void => {
         </div>
       </div>
     </div>
+
+    <PlayQueuePopover v-model:open="isQueueOpen" />
   </footer>
 </template>
 
@@ -314,7 +371,15 @@ const handleVolumeChange = (event: Event): void => {
   background: linear-gradient(135deg, rgba(29, 185, 84, 0.22), rgba(255, 255, 255, 0.06));
   border: 1px solid var(--color-border);
   color: var(--color-text-muted);
+  overflow: hidden;
   flex-shrink: 0;
+}
+
+.track-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .track-cover svg {
@@ -373,19 +438,22 @@ const handleVolumeChange = (event: Event): void => {
   border-radius: 50%;
   background-color: var(--color-text);
   color: var(--color-bg);
-  cursor: pointer;
+  cursor: default;
   transition:
     transform 0.15s ease,
-    background-color 0.15s ease;
+    opacity 0.15s ease;
 }
 
-.play-btn:hover {
+.play-btn:hover:not(:disabled) {
   transform: scale(1.06);
-  background-color: #ffffff;
 }
 
-.play-btn:active {
+.play-btn:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+.play-btn:disabled {
+  opacity: 0.45;
 }
 
 .play-btn svg {
@@ -438,7 +506,7 @@ const handleVolumeChange = (event: Event): void => {
   border-radius: 6px;
   background: transparent;
   color: var(--color-text-muted);
-  cursor: pointer;
+  cursor: default;
   transition:
     color 0.15s ease,
     background-color 0.15s ease;
@@ -449,9 +517,13 @@ const handleVolumeChange = (event: Event): void => {
   height: 16px;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   color: var(--color-text);
   background-color: var(--color-hover);
+}
+
+.icon-btn:disabled {
+  opacity: 0.4;
 }
 
 .icon-btn.is-active {
@@ -501,7 +573,7 @@ const handleVolumeChange = (event: Event): void => {
   appearance: none;
   -webkit-appearance: none;
   background: transparent;
-  cursor: pointer;
+  cursor: default;
 }
 
 .range-input::-webkit-slider-thumb {
@@ -517,12 +589,12 @@ const handleVolumeChange = (event: Event): void => {
     transform 0.15s ease;
 }
 
-.slider-wrap:hover .range-input::-webkit-slider-thumb,
-.range-input:focus-visible::-webkit-slider-thumb {
+.slider-wrap:hover .range-input:not(:disabled)::-webkit-slider-thumb,
+.range-input:not(:disabled):focus-visible::-webkit-slider-thumb {
   opacity: 1;
 }
 
-.range-input::-webkit-slider-thumb:hover {
+.range-input:not(:disabled)::-webkit-slider-thumb:hover {
   transform: scale(1.15);
 }
 </style>

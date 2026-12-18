@@ -6,6 +6,7 @@ import type { Playlist, Track } from '../api/types'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import EditTrackDialog from '../components/EditTrackDialog.vue'
 import TrackContextMenu from '../components/TrackContextMenu.vue'
+import { usePlayer } from '../composables/usePlayer'
 import { usePlaylists } from '../composables/usePlaylists'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
@@ -15,6 +16,7 @@ import { formatAudioFormat, formatBitrate, formatDuration, formatTrackMeta } fro
 const router = useRouter()
 const { settings, isLoaded } = useSettings()
 const { loadPlaylists } = usePlaylists()
+const { currentTrack, playFromList, syncUpdatedTrack, removeTracksFromQueue } = usePlayer()
 const { showToast } = useToast()
 
 const tracks = ref<Track[]>([])
@@ -115,6 +117,7 @@ function handleEditFromMenu(): void {
 
 function handleTrackUpdated(updated: Track): void {
   tracks.value = tracks.value.map((item) => (item.hash === updated.hash ? updated : item))
+  syncUpdatedTrack(updated)
   showToast('已保存曲目信息', 'success')
 }
 
@@ -208,6 +211,7 @@ async function confirmDeleteTracks(): Promise<void> {
 
     if (deletedHashes.size > 0) {
       tracks.value = tracks.value.filter((item) => !deletedHashes.has(item.hash))
+      removeTracksFromQueue(deletedHashes)
       void loadPlaylists()
       clearSelection()
     }
@@ -345,10 +349,14 @@ watch(
           v-for="(track, index) in filteredTracks"
           :key="track.hash"
           class="track-row"
-          :class="{ 'is-selected': isSelected(track.hash) }"
+          :class="{
+            'is-selected': isSelected(track.hash),
+            'is-playing': currentTrack?.hash === track.hash
+          }"
+          @dblclick="playFromList(filteredTracks, track.hash)"
           @contextmenu.prevent="openContextMenu($event, track)"
         >
-          <span class="col-index">
+          <span class="col-index" @dblclick.stop>
             <span class="index-num">{{ index + 1 }}</span>
             <input
               type="checkbox"
@@ -630,6 +638,11 @@ watch(
 
 .track-row.is-selected {
   background-color: var(--color-accent-soft);
+}
+
+.track-row.is-playing .track-name,
+.track-row.is-playing .index-num {
+  color: var(--color-accent);
 }
 
 .col-index {
