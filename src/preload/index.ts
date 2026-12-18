@@ -14,6 +14,8 @@ export interface WindowControlsAPI {
   close: () => void
   isMaximized: () => Promise<boolean>
   onMaximizedChange: (callback: (maximized: boolean) => void) => () => void
+  onCloseRequested: (callback: () => void) => () => void
+  resolveClose: (action: 'tray' | 'exit', remember: boolean) => void
 }
 
 export interface SettingsAPI {
@@ -75,7 +77,17 @@ const api: CustomAPI = {
       return () => {
         ipcRenderer.removeListener('window:maximized-changed', listener)
       }
-    }
+    },
+    onCloseRequested: (callback) => {
+      const listener = (): void => {
+        callback()
+      }
+      ipcRenderer.on('window:close-requested', listener)
+      return () => {
+        ipcRenderer.removeListener('window:close-requested', listener)
+      }
+    },
+    resolveClose: (action, remember) => ipcRenderer.send('window:resolve-close', action, remember)
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get'),

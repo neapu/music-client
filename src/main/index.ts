@@ -1,4 +1,16 @@
-import { app, shell, BrowserWindow, ipcMain, dialog, protocol, net, session } from 'electron'
+import {
+  app,
+  shell,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  protocol,
+  net,
+  session,
+  Tray,
+  Menu,
+  nativeImage
+} from 'electron'
 import { copyFileSync, existsSync, unlinkSync } from 'fs'
 import { basename, extname, join } from 'path'
 import { pathToFileURL } from 'url'
@@ -27,6 +39,54 @@ protocol.registerSchemesAsPrivileged([
   }
 ])
 
+let mainWindowRef: BrowserWindow | null = null
+let tray: Tray | null = null
+let isQuitting = false
+
+function showMainWindow(): void {
+  if (!mainWindowRef || mainWindowRef.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindowRef.isMinimized()) {
+    mainWindowRef.restore()
+  }
+  mainWindowRef.show()
+  mainWindowRef.focus()
+}
+
+function createTray(): void {
+  if (tray) return
+  const trayIcon = nativeImage.createFromPath(icon)
+  tray = new Tray(trayIcon)
+  tray.setToolTip('Music Client')
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '显示主窗口',
+      click: () => {
+        showMainWindow()
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      }
+    }
+  ])
+
+  tray.setContextMenu(contextMenu)
+  tray.on('click', () => {
+    showMainWindow()
+  })
+  tray.on('double-click', () => {
+    showMainWindow()
+  })
+}
+
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
     width: 960,
@@ -36,15 +96,39 @@ function createWindow(): void {
     show: false,
     frame: false,
     autoHideMenuBar: true,
-    ...(process.platform === 'linux' ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false
     }
   })
 
+  mainWindowRef = mainWindow
+
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+  })
+
+  mainWindow.on('close', (event) => {
+    if (isQuitting) return
+    const { closeBehavior } = getSettings()
+    if (closeBehavior === 'tray') {
+      event.preventDefault()
+      mainWindow.hide()
+      return
+    }
+    if (closeBehavior === 'exit') {
+      isQuitting = true
+      return
+    }
+    event.preventDefault()
+    mainWindow.webContents.send('window:close-requested')
+  })
+
+  mainWindow.on('closed', () => {
+    if (mainWindowRef === mainWindow) {
+      mainWindowRef = null
+    }
   })
 
   mainWindow.on('maximize', () => {
@@ -84,6 +168,18 @@ function registerWindowIpc(): void {
 
   ipcMain.on('window:close', (event) => {
     BrowserWindow.fromWebContents(event.sender)?.close()
+  })
+
+  ipcMain.on('window:resolve-close', (event, action: 'tray' | 'exit', remember: boolean) => {
+    if (remember && action === 'tray') {
+      updateSettings({ closeBehavior: 'tray' })
+    }
+    if (action === 'tray') {
+      BrowserWindow.fromWebContents(event.sender)?.hide()
+    } else {
+      isQuitting = true
+      app.quit()
+    }
   })
 
   ipcMain.handle('window:is-maximized', (event) => {
@@ -233,14 +329,21 @@ app.whenReady().then(() => {
   registerBackgroundProtocol()
   registerWindowIpc()
   registerSettingsIpc()
+  createTray()
   createWindow()
 
   app.on('activate', function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    showMainWindow()
   })
 })
 
+app.on('before-quit', () => {
+  isQuitting = true
+})
+
 app.on('will-quit', () => {
+  tray?.destroy()
+  tray = null
   closeDatabase()
 })
 

@@ -4,9 +4,11 @@ import { basename, join } from 'path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   DEFAULT_SETTINGS,
+  VALID_CLOSE_BEHAVIORS,
   VALID_LLM_PROVIDERS,
   VALID_THEMES,
   type AppSettings,
+  type CloseBehavior,
   type LlmProvider,
   type ThemeId
 } from '../shared/settings'
@@ -109,6 +111,11 @@ export function getSettings(): AppSettings {
           result.outputDeviceId = row.value
         }
         break
+      case 'closeBehavior':
+        if (VALID_CLOSE_BEHAVIORS.has(row.value as CloseBehavior)) {
+          result.closeBehavior = row.value as CloseBehavior
+        }
+        break
       case 'llmProvider':
         if (VALID_LLM_PROVIDERS.has(row.value as LlmProvider)) {
           result.llmProvider = row.value as LlmProvider
@@ -152,6 +159,10 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
       typeof partial.outputDeviceId === 'string' && partial.outputDeviceId.trim()
         ? partial.outputDeviceId.trim()
         : current.outputDeviceId,
+    closeBehavior:
+      partial.closeBehavior && VALID_CLOSE_BEHAVIORS.has(partial.closeBehavior)
+        ? partial.closeBehavior
+        : current.closeBehavior,
     llmProvider:
       partial.llmProvider && VALID_LLM_PROVIDERS.has(partial.llmProvider)
         ? partial.llmProvider
@@ -179,6 +190,7 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     upsert.run('backgroundBlur', String(next.backgroundBlur), now)
     upsert.run('backgroundOpacity', String(next.backgroundOpacity), now)
     upsert.run('outputDeviceId', next.outputDeviceId, now)
+    upsert.run('closeBehavior', next.closeBehavior, now)
     upsert.run('llmProvider', next.llmProvider, now)
     upsert.run('llmBaseUrl', next.llmBaseUrl, now)
     upsert.run('llmApiKey', next.llmApiKey, now)

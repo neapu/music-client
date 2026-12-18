@@ -1,15 +1,25 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import TitleBar from './components/TitleBar.vue'
 import Sidebar from './components/Sidebar.vue'
 import PlayerBar from './components/PlayerBar.vue'
 import ToastHost from './components/ToastHost.vue'
+import CloseConfirmDialog from './components/CloseConfirmDialog.vue'
 import { useSettings } from './composables/useSettings'
 
 const { settings, backgroundUrl, initSettings } = useSettings()
+const isCloseDialogOpen = ref(false)
+let unsubscribeClose: (() => void) | undefined
 
 onMounted(() => {
   void initSettings()
+  unsubscribeClose = window.api.window.onCloseRequested(() => {
+    isCloseDialogOpen.value = true
+  })
+})
+
+onUnmounted(() => {
+  unsubscribeClose?.()
 })
 </script>
 
@@ -34,6 +44,7 @@ onMounted(() => {
     </div>
     <PlayerBar class="app-chrome" />
     <ToastHost />
+    <CloseConfirmDialog v-model:open="isCloseDialogOpen" />
   </div>
 </template>
 

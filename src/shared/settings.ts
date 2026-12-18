@@ -9,6 +9,7 @@ export type ThemeId =
   | 'light-amber'
 
 export type LlmProvider = 'anthropic' | 'openai'
+export type CloseBehavior = 'ask' | 'tray' | 'exit'
 
 export interface AppSettings {
   serverUrl: string
@@ -17,6 +18,7 @@ export interface AppSettings {
   backgroundBlur: number
   backgroundOpacity: number
   outputDeviceId: string
+  closeBehavior: CloseBehavior
   llmProvider: LlmProvider
   llmBaseUrl: string
   llmApiKey: string
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backgroundBlur: 12,
   backgroundOpacity: 35,
   outputDeviceId: 'default',
+  closeBehavior: 'ask',
   llmProvider: 'anthropic',
   llmBaseUrl: LLM_PROVIDER_DEFAULTS.anthropic.baseUrl,
   llmApiKey: '',
@@ -59,3 +62,4 @@ export const VALID_THEMES: ReadonlySet<ThemeId> = new Set([
 ])
 
 export const VALID_LLM_PROVIDERS: ReadonlySet<LlmProvider> = new Set(['anthropic', 'openai'])
+export const VALID_CLOSE_BEHAVIORS: ReadonlySet<CloseBehavior> = new Set(['ask', 'tray', 'exit'])

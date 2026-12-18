@@ -5,7 +5,12 @@ import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
 import { THEME_PRESETS } from '../constants/themes'
-import { LLM_PROVIDER_DEFAULTS, type LlmProvider, type ThemeId } from '../../../shared/settings'
+import {
+  LLM_PROVIDER_DEFAULTS,
+  type CloseBehavior,
+  type LlmProvider,
+  type ThemeId
+} from '../../../shared/settings'
 
 const { settings, backgroundUrl, saveSettings, pickBackground, removeBackground } = useSettings()
 const { outputDevices, isRefreshing, refreshDevices } = useAudioDevices()
@@ -18,6 +23,7 @@ const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
 const selectedDrive = ref('auto')
 const selectedOutputDevice = ref(settings.value.outputDeviceId)
+const selectedCloseBehavior = ref<CloseBehavior>(settings.value.closeBehavior)
 const llmProviderInput = ref<LlmProvider>(settings.value.llmProvider)
 const llmBaseUrlInput = ref(settings.value.llmBaseUrl)
 const llmApiKeyInput = ref(settings.value.llmApiKey)
@@ -39,6 +45,13 @@ watch(
   () => settings.value.outputDeviceId,
   (val) => {
     selectedOutputDevice.value = val
+  }
+)
+
+watch(
+  () => settings.value.closeBehavior,
+  (val) => {
+    selectedCloseBehavior.value = val
   }
 )
 
@@ -143,6 +156,11 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   showToast(`已刷新音频输出设备（共 ${list.length} 项）`, 'info')
 }
 
+const handleCloseBehaviorChange = async (): Promise<void> => {
+  await saveSettings({ closeBehavior: selectedCloseBehavior.value })
+  showToast('已更新关闭窗口行为', 'success')
+}
+
 const handleLlmProviderChange = (): void => {
   const nextProvider = llmProviderInput.value
   const otherProvider: LlmProvider = nextProvider === 'anthropic' ? 'openai' : 'anthropic'
@@ -236,6 +254,24 @@ const handleSaveLlmSettings = async (): Promise<void> => {
         >
           {{ isRefreshing ? '刷新中...' : '刷新设备' }}
         </button>
+      </div>
+    </div>
+
+    <!-- 关闭窗口行为 -->
+    <div class="settings-card">
+      <div class="card-title">关闭窗口</div>
+      <p class="card-desc">设置点击窗口关闭按钮时的默认行为</p>
+      <div class="select-row">
+        <select
+          v-model="selectedCloseBehavior"
+          class="select-input"
+          aria-label="关闭窗口行为"
+          @change="handleCloseBehaviorChange"
+        >
+          <option value="ask">每次关闭时询问</option>
+          <option value="tray">缩小到系统托盘</option>
+          <option value="exit">直接退出应用</option>
+        </select>
       </div>
     </div>
 
