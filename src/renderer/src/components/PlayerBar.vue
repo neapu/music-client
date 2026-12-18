@@ -45,9 +45,11 @@ const progressPercent = computed(() => {
 
 const effectiveVolume = computed(() => (isMuted.value ? 0 : volume.value))
 
-const coverUrl = computed(() =>
-  currentTrack.value?.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
-)
+const coverUrl = computed(() => {
+  if (!currentTrack.value) return ''
+  if (currentTrack.value.coverUrl) return currentTrack.value.coverUrl
+  return currentTrack.value.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
+})
 
 const playModeLabel = computed(() => {
   if (playMode.value === 'single') return '单曲循环'

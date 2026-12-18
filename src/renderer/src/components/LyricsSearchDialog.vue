@@ -92,13 +92,21 @@ async function handleSearch(): Promise<void> {
   }
 }
 
+async function persistLyrics(track: Track, lyrics: string): Promise<void> {
+  if (track.cdMeta) {
+    await window.api.cd.saveLyrics(track.cdMeta.discId, track.cdMeta.trackNumber, lyrics)
+  } else {
+    await saveTrackLyrics(track.hash, lyrics)
+  }
+}
+
 async function handleApplySelected(): Promise<void> {
   if (!props.track || !selectedLyricsContent.value || isSaving.value) return
 
   isSaving.value = true
   saveError.value = ''
   try {
-    await saveTrackLyrics(props.track.hash, selectedLyricsContent.value)
+    await persistLyrics(props.track, selectedLyricsContent.value)
     open.value = false
     emit('saved', selectedLyricsContent.value)
   } catch (error) {
@@ -119,7 +127,7 @@ async function handleSaveManual(): Promise<void> {
   isSaving.value = true
   saveError.value = ''
   try {
-    await saveTrackLyrics(props.track.hash, trimmed)
+    await persistLyrics(props.track, trimmed)
     open.value = false
     emit('saved', trimmed)
   } catch (error) {

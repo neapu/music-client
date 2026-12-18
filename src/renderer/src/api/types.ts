@@ -8,6 +8,12 @@ export interface Track {
   mime_type: string
   cover_hash: string | null
   created_at: string
+  streamUrl?: string
+  coverUrl?: string
+  cdMeta?: {
+    discId: string
+    trackNumber: number
+  }
 }
 
 export interface TrackPatch {

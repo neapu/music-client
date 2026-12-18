@@ -16,7 +16,28 @@ import { basename, extname, join } from 'path'
 import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { closeDatabase, getBackgroundDir, getSettings, initDatabase, updateSettings } from './db'
+import {
+  closeDatabase,
+  deleteCdLyrics,
+  getBackgroundDir,
+  getCdLyrics,
+  getSettings,
+  initDatabase,
+  saveCdLyrics,
+  updateSettings
+} from './db'
+import {
+  closeAllCdDrives,
+  ejectCdDrive,
+  fetchCdReleaseCandidateDetail,
+  handleCdProtocol,
+  listCdDrives,
+  loadCdDisc,
+  pollCdDisc,
+  saveCdMetadata,
+  searchCdMetadataCandidates
+} from './cd-service'
+import type { SaveCdMetadataPayload } from '../shared/cd'
 import {
   parseAudioFiles,
   selectAndParseAudioFiles,
@@ -34,6 +55,15 @@ protocol.registerSchemesAsPrivileged([
     privileges: {
       standard: true,
       secure: true,
+      supportFetchAPI: true
+    }
+  },
+  {
+    scheme: 'app-cd',
+    privileges: {
+      standard: true,
+      secure: true,
+      stream: true,
       supportFetchAPI: true
     }
   }
@@ -107,6 +137,9 @@ function createWindow(): void {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+    if (is.dev) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' })
+    }
   })
 
   mainWindow.on('close', (event) => {
@@ -288,6 +321,58 @@ function registerSettingsIpc(): void {
   ipcMain.handle('lyrics:translate', (_event, lines: string[], meta?: TranslateTrackMeta) => {
     return translateLyricsLines(lines, meta)
   })
+
+  ipcMain.handle('cd:list-drives', () => {
+    return listCdDrives()
+  })
+
+  ipcMain.handle(
+    'cd:load-disc',
+    (_event, options?: { drivePath?: string; forceOnlineLookup?: boolean }) => {
+      return loadCdDisc(options)
+    }
+  )
+
+  ipcMain.handle('cd:poll-disc', (_event, currentDiscId?: string, drivePath?: string) => {
+    return pollCdDisc(currentDiscId, drivePath)
+  })
+
+  ipcMain.handle(
+    'cd:search-metadata',
+    (_event, discId: string, trackCount: number, keyword?: string) => {
+      return searchCdMetadataCandidates(discId, trackCount, keyword)
+    }
+  )
+
+  ipcMain.handle(
+    'cd:fetch-release-detail',
+    (_event, releaseId: string, discId: string, trackCount: number) => {
+      return fetchCdReleaseCandidateDetail(releaseId, discId, trackCount)
+    }
+  )
+
+  ipcMain.handle('cd:save-metadata', (_event, payload: SaveCdMetadataPayload) => {
+    return saveCdMetadata(payload)
+  })
+
+  ipcMain.handle('cd:eject', (_event, drivePath?: string) => {
+    return ejectCdDrive(drivePath)
+  })
+
+  ipcMain.handle('cd:get-lyrics', (_event, discId: string, trackNumber: number) => {
+    return getCdLyrics(discId, trackNumber)
+  })
+
+  ipcMain.handle(
+    'cd:save-lyrics',
+    (_event, discId: string, trackNumber: number, lyrics: string) => {
+      saveCdLyrics(discId, trackNumber, lyrics)
+    }
+  )
+
+  ipcMain.handle('cd:delete-lyrics', (_event, discId: string, trackNumber: number) => {
+    deleteCdLyrics(discId, trackNumber)
+  })
 }
 
 function registerBackgroundProtocol(): void {
@@ -327,6 +412,7 @@ app.whenReady().then(() => {
   initDatabase()
   registerMediaPermissions()
   registerBackgroundProtocol()
+  protocol.handle('app-cd', (request) => handleCdProtocol(request))
   registerWindowIpc()
   registerSettingsIpc()
   createTray()
@@ -342,6 +428,7 @@ app.on('before-quit', () => {
 })
 
 app.on('will-quit', () => {
+  void closeAllCdDrives()
   tray?.destroy()
   tray = null
   closeDatabase()

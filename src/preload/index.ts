@@ -2,6 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { AppSettings } from '../shared/settings'
 import type {
+  CdDiscInfo,
+  CdDriveInfo,
+  CdMetadataCandidate,
+  CdPollResult,
+  SaveCdMetadataPayload
+} from '../shared/cd'
+import type {
   ParsedAudioFile,
   SelectedCoverImage,
   UploadTrackPayload,
@@ -55,12 +62,34 @@ export interface LyricsAPI {
   translate: (lines: string[], meta?: { title?: string; artist?: string }) => Promise<string[]>
 }
 
+export interface CdAPI {
+  listDrives: () => Promise<CdDriveInfo[]>
+  loadDisc: (options?: { drivePath?: string; forceOnlineLookup?: boolean }) => Promise<CdDiscInfo>
+  pollDisc: (currentDiscId?: string, drivePath?: string) => Promise<CdPollResult>
+  searchMetadata: (
+    discId: string,
+    trackCount: number,
+    keyword?: string
+  ) => Promise<CdMetadataCandidate[]>
+  fetchReleaseDetail: (
+    releaseId: string,
+    discId: string,
+    trackCount: number
+  ) => Promise<CdMetadataCandidate>
+  saveMetadata: (payload: SaveCdMetadataPayload) => Promise<CdDiscInfo>
+  eject: (drivePath?: string) => Promise<void>
+  getLyrics: (discId: string, trackNumber: number) => Promise<string | null>
+  saveLyrics: (discId: string, trackNumber: number, lyrics: string) => Promise<void>
+  deleteLyrics: (discId: string, trackNumber: number) => Promise<void>
+}
+
 export interface CustomAPI {
   window: WindowControlsAPI
   settings: SettingsAPI
   http: HttpAPI
   upload: UploadAPI
   lyrics: LyricsAPI
+  cd: CdAPI
 }
 
 const api: CustomAPI = {
@@ -108,6 +137,23 @@ const api: CustomAPI = {
   },
   lyrics: {
     translate: (lines, meta) => ipcRenderer.invoke('lyrics:translate', lines, meta)
+  },
+  cd: {
+    listDrives: () => ipcRenderer.invoke('cd:list-drives'),
+    loadDisc: (options) => ipcRenderer.invoke('cd:load-disc', options),
+    pollDisc: (currentDiscId, drivePath) =>
+      ipcRenderer.invoke('cd:poll-disc', currentDiscId, drivePath),
+    searchMetadata: (discId, trackCount, keyword) =>
+      ipcRenderer.invoke('cd:search-metadata', discId, trackCount, keyword),
+    fetchReleaseDetail: (releaseId, discId, trackCount) =>
+      ipcRenderer.invoke('cd:fetch-release-detail', releaseId, discId, trackCount),
+    saveMetadata: (payload) => ipcRenderer.invoke('cd:save-metadata', payload),
+    eject: (drivePath) => ipcRenderer.invoke('cd:eject', drivePath),
+    getLyrics: (discId, trackNumber) => ipcRenderer.invoke('cd:get-lyrics', discId, trackNumber),
+    saveLyrics: (discId, trackNumber, lyrics) =>
+      ipcRenderer.invoke('cd:save-lyrics', discId, trackNumber, lyrics),
+    deleteLyrics: (discId, trackNumber) =>
+      ipcRenderer.invoke('cd:delete-lyrics', discId, trackNumber)
   }
 }
 

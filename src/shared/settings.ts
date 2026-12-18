@@ -18,6 +18,7 @@ export interface AppSettings {
   backgroundBlur: number
   backgroundOpacity: number
   outputDeviceId: string
+  cdDrivePath: string
   closeBehavior: CloseBehavior
   llmProvider: LlmProvider
   llmBaseUrl: string
@@ -43,6 +44,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backgroundBlur: 12,
   backgroundOpacity: 35,
   outputDeviceId: 'default',
+  cdDrivePath: 'auto',
   closeBehavior: 'ask',
   llmProvider: 'anthropic',
   llmBaseUrl: LLM_PROVIDER_DEFAULTS.anthropic.baseUrl,

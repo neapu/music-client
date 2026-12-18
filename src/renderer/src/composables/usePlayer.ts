@@ -31,6 +31,8 @@ const currentTrack = computed<Track | null>(() => {
 let audioInstance: SinkCapableAudioElement | null = null
 let outputWatcherInitialized = false
 let loadToken = 0
+let cdWatchTimer: ReturnType<typeof setInterval> | null = null
+let isCheckingCdPresence = false
 
 async function applySinkIdToAudio(
   audio: SinkCapableAudioElement,
@@ -125,10 +127,31 @@ function createAudioElement(): SinkCapableAudioElement {
 
   audio.addEventListener('error', () => {
     if (audio !== audioInstance || !currentTrack.value) return
+    const failedTrack = currentTrack.value
     isPlaying.value = false
     isLoading.value = false
+
+    if (failedTrack.cdMeta) {
+      const { settings } = useSettings()
+      void window.api.cd
+        .pollDisc(failedTrack.cdMeta.discId, settings.value.cdDrivePath)
+        .then((result) => {
+          if (result.status === 'no-disc' || result.status === 'no-drive') {
+            stopCdPlaybackInternal(failedTrack.cdMeta?.discId)
+            return
+          }
+          const { showToast } = useToast()
+          showToast(`播放「${failedTrack.title}」失败`, 'error')
+        })
+        .catch(() => {
+          const { showToast } = useToast()
+          showToast(`播放「${failedTrack.title}」失败`, 'error')
+        })
+      return
+    }
+
     const { showToast } = useToast()
-    showToast(`播放「${currentTrack.value.title}」失败`, 'error')
+    showToast(`播放「${failedTrack.title}」失败`, 'error')
   })
 
   return audio
@@ -184,7 +207,7 @@ async function loadAndPlayIndex(index: number, autoplay = true): Promise<void> {
     }
   }
 
-  audio.src = getStreamUrl(track.hash)
+  audio.src = track.streamUrl ?? getStreamUrl(track.hash)
   audio.load()
 
   if (autoplay) {
@@ -235,8 +258,72 @@ function stopAndReset(): void {
   currentIndex.value = -1
   isPlaying.value = false
   isLoading.value = false
+  stopAfterCurrent.value = false
   currentTime.value = 0
   duration.value = 0
+}
+
+function stopCdPlaybackInternal(discId?: string): void {
+  if (queue.value.length === 0) return
+
+  const matchesTarget = (track: Track): boolean =>
+    Boolean(track.cdMeta && (!discId || track.cdMeta.discId === discId))
+
+  if (!queue.value.some(matchesTarget)) return
+
+  const currentIsTarget = Boolean(currentTrack.value && matchesTarget(currentTrack.value))
+  const nextQueue = queue.value.filter((item) => !matchesTarget(item))
+
+  if (nextQueue.length === 0 || currentIsTarget) {
+    stopAndReset()
+    return
+  }
+
+  const currentHash = currentTrack.value?.hash
+  queue.value = nextQueue
+  if (currentHash) {
+    currentIndex.value = nextQueue.findIndex((item) => item.hash === currentHash)
+  }
+}
+
+function stopCdPresenceWatch(): void {
+  if (cdWatchTimer !== null) {
+    clearInterval(cdWatchTimer)
+    cdWatchTimer = null
+  }
+}
+
+function startCdPresenceWatch(): void {
+  if (cdWatchTimer !== null) return
+  cdWatchTimer = setInterval(() => {
+    const activeCd = currentTrack.value?.cdMeta
+    if (!activeCd) {
+      stopCdPresenceWatch()
+      return
+    }
+    if (isCheckingCdPresence) return
+    isCheckingCdPresence = true
+    const { settings } = useSettings()
+    void window.api.cd
+      .pollDisc(activeCd.discId, settings.value.cdDrivePath)
+      .then((result) => {
+        if (result.status === 'no-disc' || result.status === 'no-drive') {
+          stopCdPlaybackInternal(activeCd.discId)
+        } else if (
+          result.status === 'loaded' &&
+          result.disc &&
+          result.disc.discId !== activeCd.discId
+        ) {
+          stopCdPlaybackInternal(activeCd.discId)
+        }
+      })
+      .catch(() => {
+        // ignore transient poll errors
+      })
+      .finally(() => {
+        isCheckingCdPresence = false
+      })
+  }, 2500)
 }
 
 export interface UsePlayerReturn {
@@ -263,6 +350,7 @@ export interface UsePlayerReturn {
   toggleStopAfterCurrent: () => void
   removeFromQueueAt: (index: number) => void
   clearQueue: () => void
+  stopCdPlayback: (discId?: string) => void
   syncUpdatedTrack: (updated: Track) => void
   removeTracksFromQueue: (hashes: Iterable<string>) => void
   applyOutputDevice: (deviceId: string) => Promise<boolean>
@@ -279,6 +367,17 @@ export function usePlayer(): UsePlayerReturn {
           void applySinkIdToAudio(audioInstance, deviceId)
         }
       }
+    )
+    watch(
+      () => currentTrack.value?.cdMeta?.discId ?? null,
+      (activeDiscId) => {
+        if (activeDiscId) {
+          startCdPresenceWatch()
+        } else {
+          stopCdPresenceWatch()
+        }
+      },
+      { immediate: true }
     )
   }
 
@@ -415,6 +514,10 @@ export function usePlayer(): UsePlayerReturn {
     stopAndReset()
   }
 
+  function stopCdPlayback(discId?: string): void {
+    stopCdPlaybackInternal(discId)
+  }
+
   function syncUpdatedTrack(updated: Track): void {
     if (queue.value.length === 0) return
     queue.value = queue.value.map((item) => (item.hash === updated.hash ? updated : item))
@@ -466,6 +569,7 @@ export function usePlayer(): UsePlayerReturn {
     toggleStopAfterCurrent,
     removeFromQueueAt,
     clearQueue,
+    stopCdPlayback,
     syncUpdatedTrack,
     removeTracksFromQueue,
     applyOutputDevice

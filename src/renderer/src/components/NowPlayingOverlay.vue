@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { deleteTrackLyrics, fetchTrackLyrics, getCoverUrl, saveTrackLyrics } from '../api/client'
+import type { Track } from '../api/types'
 import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
@@ -33,9 +34,11 @@ let loadToken = 0
 let userScrolling = false
 let userScrollTimer: ReturnType<typeof setTimeout> | null = null
 
-const coverUrl = computed(() =>
-  currentTrack.value?.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
-)
+const coverUrl = computed(() => {
+  if (!currentTrack.value) return ''
+  if (currentTrack.value.coverUrl) return currentTrack.value.coverUrl
+  return currentTrack.value.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
+})
 
 const parsedLyrics = computed(() => parseLrc(rawLyrics.value))
 const hasLyrics = computed(() => parsedLyrics.value.lines.length > 0)
@@ -46,7 +49,7 @@ const activeLineIndex = computed(() => {
   return findActiveLineIndex(parsedLyrics.value.lines, currentTime.value)
 })
 
-async function loadLyricsForTrack(hash: string): Promise<void> {
+async function loadLyricsForTrack(track: Track): Promise<void> {
   const token = ++loadToken
   isLoadingLyrics.value = true
   lyricsError.value = ''
@@ -54,7 +57,9 @@ async function loadLyricsForTrack(hash: string): Promise<void> {
   lineRefs.value = []
 
   try {
-    const text = await fetchTrackLyrics(hash)
+    const text = track.cdMeta
+      ? await window.api.cd.getLyrics(track.cdMeta.discId, track.cdMeta.trackNumber)
+      : await fetchTrackLyrics(track.hash)
     if (token !== loadToken) return
     rawLyrics.value = text ?? ''
   } catch (error) {
@@ -64,6 +69,14 @@ async function loadLyricsForTrack(hash: string): Promise<void> {
     if (token === loadToken) {
       isLoadingLyrics.value = false
     }
+  }
+}
+
+async function saveLyricsForTrack(track: Track, lyrics: string): Promise<void> {
+  if (track.cdMeta) {
+    await window.api.cd.saveLyrics(track.cdMeta.discId, track.cdMeta.trackNumber, lyrics)
+  } else {
+    await saveTrackLyrics(track.hash, lyrics)
   }
 }
 
@@ -107,9 +120,14 @@ function handleLyricsSaved(nextLyrics: string): void {
 }
 
 async function handleDeleteLyrics(): Promise<void> {
-  if (!currentTrack.value) return
+  const track = currentTrack.value
+  if (!track) return
   try {
-    await deleteTrackLyrics(currentTrack.value.hash)
+    if (track.cdMeta) {
+      await window.api.cd.deleteLyrics(track.cdMeta.discId, track.cdMeta.trackNumber)
+    } else {
+      await deleteTrackLyrics(track.hash)
+    }
     rawLyrics.value = ''
     showToast('已删除歌词', 'success')
   } catch (error) {
@@ -129,7 +147,7 @@ async function handleConvertToSimplified(): Promise<void> {
 
   isConverting.value = true
   try {
-    await saveTrackLyrics(track.hash, simplified)
+    await saveLyricsForTrack(track, simplified)
     if (currentTrack.value?.hash === track.hash) {
       rawLyrics.value = simplified
     }
@@ -161,7 +179,7 @@ async function handleTranslateLyrics(): Promise<void> {
       artist: track.artist
     })
     const bilingual = buildBilingualLrc(parsedSnapshot, translations)
-    await saveTrackLyrics(targetHash, bilingual)
+    await saveLyricsForTrack(track, bilingual)
     if (currentTrack.value?.hash === targetHash) {
       rawLyrics.value = bilingual
       void nextTick(() => {
@@ -184,13 +202,14 @@ function handleKeydown(event: KeyboardEvent): void {
 
 watch(
   () => currentTrack.value?.hash,
-  (hash) => {
-    if (!hash) {
+  () => {
+    const track = currentTrack.value
+    if (!track) {
       rawLyrics.value = ''
       open.value = false
       return
     }
-    void loadLyricsForTrack(hash)
+    void loadLyricsForTrack(track)
   },
   { immediate: true }
 )
@@ -364,11 +383,7 @@ onUnmounted(() => {
 
               <div v-else-if="lyricsError" class="lyrics-empty">
                 <p>{{ lyricsError }}</p>
-                <button
-                  type="button"
-                  class="action-btn"
-                  @click="loadLyricsForTrack(currentTrack.hash)"
-                >
+                <button type="button" class="action-btn" @click="loadLyricsForTrack(currentTrack)">
                   重试
                 </button>
               </div>

@@ -5,6 +5,7 @@ import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
 import { THEME_PRESETS } from '../constants/themes'
+import type { CdDriveInfo } from '../../../shared/cd'
 import {
   LLM_PROVIDER_DEFAULTS,
   type CloseBehavior,
@@ -21,7 +22,9 @@ const serverUrlInput = ref(settings.value.serverUrl)
 const saveFeedback = ref('')
 const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
-const selectedDrive = ref('auto')
+const selectedDrive = ref(settings.value.cdDrivePath)
+const cdDrives = ref<CdDriveInfo[]>([])
+const isRefreshingDrives = ref(false)
 const selectedOutputDevice = ref(settings.value.outputDeviceId)
 const selectedCloseBehavior = ref<CloseBehavior>(settings.value.closeBehavior)
 const llmProviderInput = ref<LlmProvider>(settings.value.llmProvider)
@@ -37,9 +40,40 @@ const isSavedOutputMissing = computed(() => {
   return !outputDevices.value.some((device) => device.deviceId === id)
 })
 
+const isSavedDriveMissing = computed(() => {
+  const id = selectedDrive.value
+  if (!id || id === 'auto') return false
+  return !cdDrives.value.some((drive) => drive.path === id)
+})
+
+const formatDriveLabel = (drive: CdDriveInfo): string => {
+  const hw = [drive.vendor, drive.model].filter(Boolean).join(' ')
+  const status = drive.hasDisc ? '（已放入光盘）' : ''
+  return hw ? `${drive.path} - ${hw}${status}` : `${drive.path}${status}`
+}
+
+const refreshCdDrives = async (): Promise<CdDriveInfo[]> => {
+  if (isRefreshingDrives.value) return cdDrives.value
+  isRefreshingDrives.value = true
+  try {
+    cdDrives.value = await window.api.cd.listDrives()
+    return cdDrives.value
+  } finally {
+    isRefreshingDrives.value = false
+  }
+}
+
 onMounted(() => {
   void refreshDevices()
+  void refreshCdDrives()
 })
+
+watch(
+  () => settings.value.cdDrivePath,
+  (val) => {
+    selectedDrive.value = val
+  }
+)
 
 watch(
   () => settings.value.outputDeviceId,
@@ -156,6 +190,16 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   showToast(`已刷新音频输出设备（共 ${list.length} 项）`, 'info')
 }
 
+const handleCdDriveChange = async (): Promise<void> => {
+  await saveSettings({ cdDrivePath: selectedDrive.value })
+  showToast('已保存光驱设置', 'success')
+}
+
+const handleRefreshCdDrives = async (): Promise<void> => {
+  const list = await refreshCdDrives()
+  showToast(list.length > 0 ? `检测到 ${list.length} 个光驱设备` : '未检测到光驱设备', 'info')
+}
+
 const handleCloseBehaviorChange = async (): Promise<void> => {
   await saveSettings({ closeBehavior: selectedCloseBehavior.value })
   showToast('已更新关闭窗口行为', 'success')
@@ -219,12 +263,28 @@ const handleSaveLlmSettings = async (): Promise<void> => {
       <div class="card-title">光驱</div>
       <p class="card-desc">选择用于读取音频 CD 的光驱设备</p>
       <div class="select-row">
-        <select v-model="selectedDrive" class="select-input" aria-label="光驱">
+        <select
+          v-model="selectedDrive"
+          class="select-input"
+          aria-label="光驱"
+          @change="handleCdDriveChange"
+        >
           <option value="auto">自动检测（默认光驱）</option>
-          <option value="drive-d">D: - HL-DT-ST DVDRAM GH24NSD5</option>
-          <option value="drive-e">E: - PIONEER BD-RW BDR-212</option>
+          <option v-if="isSavedDriveMissing" :value="selectedDrive" disabled>
+            {{ selectedDrive }}（当前未连接）
+          </option>
+          <option v-for="drive in cdDrives" :key="drive.path" :value="drive.path">
+            {{ formatDriveLabel(drive) }}
+          </option>
         </select>
-        <button type="button" class="ghost-btn">刷新设备</button>
+        <button
+          type="button"
+          class="ghost-btn"
+          :disabled="isRefreshingDrives"
+          @click="handleRefreshCdDrives"
+        >
+          {{ isRefreshingDrives ? '刷新中...' : '刷新设备' }}
+        </button>
       </div>
     </div>
 
