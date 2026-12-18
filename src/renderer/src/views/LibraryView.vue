@@ -1,25 +1,455 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { fetchTracks, getCoverUrl } from '../api/client'
+import type { Track } from '../api/types'
+import { useSettings } from '../composables/useSettings'
+
+const router = useRouter()
+const { settings, isLoaded } = useSettings()
+
+const tracks = ref<Track[]>([])
+const isLoading = ref(false)
+const errorMessage = ref('')
+const searchQuery = ref('')
+
+const filteredTracks = computed(() => {
+  const keyword = searchQuery.value.trim().toLowerCase()
+  if (!keyword) return tracks.value
+
+  return tracks.value.filter((track) => {
+    const title = track.title.toLowerCase()
+    const artist = track.artist.toLowerCase()
+    const album = (track.album ?? '').toLowerCase()
+    return title.includes(keyword) || artist.includes(keyword) || album.includes(keyword)
+  })
+})
+
+const countText = computed(() => {
+  if (searchQuery.value.trim()) {
+    return `匹配 ${filteredTracks.value.length} / ${tracks.value.length} 首曲目`
+  }
+  return `共 ${tracks.value.length} 首曲目`
+})
+
+function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const mins = Math.floor(total / 60)
+  const secs = total % 60
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
+function formatTrackMeta(track: Track): string {
+  const artist = track.artist || '未知艺术家'
+  return track.album ? `${artist} · ${track.album}` : artist
+}
+
+async function loadTracks(): Promise<void> {
+  isLoading.value = true
+  errorMessage.value = ''
+  try {
+    tracks.value = await fetchTracks()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '加载音乐库失败'
+  } finally {
+    isLoading.value = false
+  }
+}
+
+watch(
+  [isLoaded, () => settings.value.serverUrl],
+  ([loaded]) => {
+    if (loaded) {
+      void loadTracks()
+    }
+  },
+  { immediate: true }
+)
+</script>
+
 <template>
-  <section class="page-placeholder">
-    <h1>音乐库</h1>
-    <p>这里将展示本地与云端音乐库内容</p>
+  <section class="library-page">
+    <header class="library-header">
+      <div class="library-title-group">
+        <h1>音乐库</h1>
+        <span class="library-count">{{ countText }}</span>
+      </div>
+
+      <div class="library-toolbar">
+        <div class="search-box">
+          <svg
+            class="search-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.5-3.5" />
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="search-input"
+            placeholder="搜索曲名、艺术家或专辑..."
+            aria-label="搜索音乐库"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="clear-btn"
+            aria-label="清除搜索"
+            title="清除搜索"
+            @click="searchQuery = ''"
+          >
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path
+                d="M2.5 2.5l7 7M9.5 2.5l-7 7"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <button type="button" class="primary-btn" @click="router.push('/upload')">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="17 8 12 3 7 8" />
+            <line x1="12" y1="3" x2="12" y2="15" />
+          </svg>
+          <span>上传音乐</span>
+        </button>
+      </div>
+    </header>
+
+    <div v-if="isLoading" class="state-box">正在加载音乐库...</div>
+
+    <div v-else-if="errorMessage" class="state-box">
+      <p>{{ errorMessage }}</p>
+      <button type="button" class="ghost-btn" @click="loadTracks">重新加载</button>
+    </div>
+
+    <div v-else-if="tracks.length === 0" class="state-box">
+      <p>音乐库暂无曲目</p>
+      <button type="button" class="primary-btn" @click="router.push('/upload')">上传音乐</button>
+    </div>
+
+    <div v-else-if="filteredTracks.length === 0" class="state-box">
+      <p>未找到与「{{ searchQuery.trim() }}」匹配的曲目</p>
+      <button type="button" class="ghost-btn" @click="searchQuery = ''">清除搜索</button>
+    </div>
+
+    <div v-else class="track-table">
+      <div class="track-row track-row--head">
+        <span class="col-index">#</span>
+        <span class="col-title">曲目</span>
+        <span class="col-duration">时长</span>
+      </div>
+
+      <div v-for="(track, index) in filteredTracks" :key="track.hash" class="track-row">
+        <span class="col-index">{{ index + 1 }}</span>
+
+        <div class="col-title">
+          <img
+            v-if="track.cover_hash"
+            class="track-thumb"
+            :src="getCoverUrl(track.cover_hash)"
+            :alt="track.title"
+            loading="lazy"
+          />
+          <div v-else class="track-thumb track-thumb--placeholder" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M9 18V5l12-2v13" />
+              <circle cx="6" cy="18" r="3" />
+              <circle cx="18" cy="16" r="3" />
+            </svg>
+          </div>
+
+          <div class="track-text">
+            <span class="track-name">{{ track.title }}</span>
+            <span class="track-artist">{{ formatTrackMeta(track) }}</span>
+          </div>
+        </div>
+
+        <span class="col-duration">{{ formatDuration(track.duration) }}</span>
+      </div>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.page-placeholder {
+.library-page {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 28px 32px;
+  gap: 20px;
+  width: 100%;
+  padding: 28px 32px 40px;
+  user-select: none;
 }
 
-.page-placeholder h1 {
+.library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.library-title-group {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.library-title-group h1 {
   font-size: 22px;
   font-weight: 600;
   color: var(--color-text);
 }
 
-.page-placeholder p {
+.library-count {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.library-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 260px;
+}
+
+.search-icon {
+  position: absolute;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 30px 0 34px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.search-input::placeholder {
+  color: var(--color-text-muted);
+}
+
+.search-input:focus {
+  border-color: var(--color-accent);
+}
+
+.clear-btn {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.clear-btn svg {
+  width: 10px;
+  height: 10px;
+}
+
+.clear-btn:hover {
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+
+.primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--color-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: default;
+  flex-shrink: 0;
+  transition: opacity 0.15s ease;
+}
+
+.primary-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.primary-btn:hover {
+  opacity: 0.9;
+}
+
+.ghost-btn {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  cursor: default;
+}
+
+.ghost-btn:hover {
+  background-color: var(--color-hover);
+}
+
+.track-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: 12px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  backdrop-filter: blur(12px);
+  overflow: hidden;
+}
+
+.track-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--color-text);
+  border-top: 1px solid var(--color-border);
+  transition: background-color 0.12s ease;
+}
+
+.track-row:first-child {
+  border-top: none;
+}
+
+.track-row:not(.track-row--head):hover {
+  background-color: var(--color-hover);
+}
+
+.track-row--head {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.col-index {
+  text-align: center;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.col-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.track-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.track-thumb--placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.track-thumb--placeholder svg {
+  width: 16px;
+  height: 16px;
+}
+
+.track-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.track-name {
+  font-weight: 500;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-artist {
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-duration {
+  text-align: right;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.state-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px;
+  border-radius: 12px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
   font-size: 14px;
   color: var(--color-text-muted);
 }

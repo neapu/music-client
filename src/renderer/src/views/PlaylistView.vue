@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchPlaylistDetail, getCoverUrl } from '../api/client'
-import type { PlaylistDetail } from '../api/types'
+import type { PlaylistDetail, Track } from '../api/types'
 import { usePlaylists } from '../composables/usePlaylists'
 import { useSettings } from '../composables/useSettings'
 
@@ -24,6 +24,11 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(total / 60)
   const secs = total % 60
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+}
+
+function formatTrackMeta(track: Track): string {
+  const artist = track.artist || '未知艺术家'
+  return track.album ? `${artist} · ${track.album}` : artist
 }
 
 async function loadDetail(): Promise<void> {
@@ -105,7 +110,6 @@ watch(
         <div class="track-row track-row--head">
           <span class="col-index">#</span>
           <span class="col-title">曲目</span>
-          <span class="col-album">专辑</span>
           <span class="col-duration">时长</span>
         </div>
 
@@ -137,11 +141,10 @@ watch(
 
             <div class="track-text">
               <span class="track-name">{{ track.title }}</span>
-              <span class="track-artist">{{ track.artist || '未知艺术家' }}</span>
+              <span class="track-artist">{{ formatTrackMeta(track) }}</span>
             </div>
           </div>
 
-          <span class="col-album">{{ track.album || '-' }}</span>
           <span class="col-duration">{{ formatDuration(track.duration) }}</span>
         </div>
       </div>
@@ -220,7 +223,7 @@ watch(
 
 .track-row {
   display: grid;
-  grid-template-columns: 44px minmax(180px, 2fr) minmax(120px, 1.2fr) 68px;
+  grid-template-columns: 44px minmax(0, 1fr) 68px;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
@@ -296,13 +299,6 @@ watch(
 
 .track-artist {
   font-size: 12px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.col-album {
   color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;

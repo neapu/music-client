@@ -5,7 +5,14 @@ import { pathToFileURL } from 'url'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { closeDatabase, getBackgroundDir, getSettings, initDatabase, updateSettings } from './db'
+import {
+  parseAudioFiles,
+  selectAndParseAudioFiles,
+  selectCoverImage,
+  uploadTrackToServer
+} from './upload'
 import type { AppSettings } from '../shared/settings'
+import type { UploadTrackPayload } from '../shared/upload'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -159,6 +166,22 @@ function registerSettingsIpc(): void {
       }
     }
   )
+
+  ipcMain.handle('upload:select-audio', (event) => {
+    return selectAndParseAudioFiles(BrowserWindow.fromWebContents(event.sender))
+  })
+
+  ipcMain.handle('upload:parse-audio-paths', (_event, filePaths: string[]) => {
+    return parseAudioFiles(filePaths)
+  })
+
+  ipcMain.handle('upload:select-cover', (event) => {
+    return selectCoverImage(BrowserWindow.fromWebContents(event.sender))
+  })
+
+  ipcMain.handle('upload:track', (_event, payload: UploadTrackPayload) => {
+    return uploadTrackToServer(payload)
+  })
 }
 
 function registerBackgroundProtocol(): void {

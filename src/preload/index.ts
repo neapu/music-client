@@ -1,6 +1,12 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 import type { AppSettings } from '../shared/settings'
+import type {
+  ParsedAudioFile,
+  SelectedCoverImage,
+  UploadTrackPayload,
+  UploadTrackResult
+} from '../shared/upload'
 
 export interface WindowControlsAPI {
   minimize: () => void
@@ -34,10 +40,19 @@ export interface HttpAPI {
   request: (options: HttpRequestOptions) => Promise<HttpResponse>
 }
 
+export interface UploadAPI {
+  selectAudio: () => Promise<ParsedAudioFile[]>
+  parseAudioPaths: (filePaths: string[]) => Promise<ParsedAudioFile[]>
+  getPathForFile: (file: File) => string
+  selectCover: () => Promise<SelectedCoverImage | null>
+  uploadTrack: (payload: UploadTrackPayload) => Promise<UploadTrackResult>
+}
+
 export interface CustomAPI {
   window: WindowControlsAPI
   settings: SettingsAPI
   http: HttpAPI
+  upload: UploadAPI
 }
 
 const api: CustomAPI = {
@@ -64,6 +79,13 @@ const api: CustomAPI = {
   },
   http: {
     request: (options) => ipcRenderer.invoke('api:request', options)
+  },
+  upload: {
+    selectAudio: () => ipcRenderer.invoke('upload:select-audio'),
+    parseAudioPaths: (filePaths) => ipcRenderer.invoke('upload:parse-audio-paths', filePaths),
+    getPathForFile: (file) => webUtils.getPathForFile(file),
+    selectCover: () => ipcRenderer.invoke('upload:select-cover'),
+    uploadTrack: (payload) => ipcRenderer.invoke('upload:track', payload)
   }
 }
 

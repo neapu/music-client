@@ -1,6 +1,6 @@
 import { DEFAULT_SETTINGS } from '../../../shared/settings'
 import { useSettings } from '../composables/useSettings'
-import type { Playlist, PlaylistDetail } from './types'
+import type { Playlist, PlaylistDetail, Track } from './types'
 
 export class ApiError extends Error {
   status: number
@@ -52,6 +52,10 @@ async function requestJson<T>(
   }
 
   return JSON.parse(response.text) as T
+}
+
+export async function fetchTracks(): Promise<Track[]> {
+  return requestJson<Track[]>('/api/v1/tracks')
 }
 
 export async function fetchPlaylists(): Promise<Playlist[]> {
