@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { deleteTrackLyrics, fetchTrackLyrics, getCoverUrl } from '../api/client'
+import { deleteTrackLyrics, fetchTrackLyrics, getCoverUrl, saveTrackLyrics } from '../api/client'
 import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
 import { formatAudioFormat, formatBitrate, formatTrackMeta } from '../utils/format'
-import { findActiveLineIndex, parseLrc } from '../utils/lrc'
+import {
+  buildBilingualLrc,
+  convertLyricsToSimplified,
+  findActiveLineIndex,
+  isAlreadyTranslated,
+  parseLrc
+} from '../utils/lrc'
 import LyricsSearchDialog from './LyricsSearchDialog.vue'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -16,6 +22,8 @@ const { showToast } = useToast()
 
 const rawLyrics = ref('')
 const isLoadingLyrics = ref(false)
+const isConverting = ref(false)
+const isTranslating = ref(false)
 const lyricsError = ref('')
 const isSearchDialogOpen = ref(false)
 const lyricsScrollRef = ref<HTMLDivElement | null>(null)
@@ -30,6 +38,8 @@ const coverUrl = computed(() =>
 )
 
 const parsedLyrics = computed(() => parseLrc(rawLyrics.value))
+const hasLyrics = computed(() => parsedLyrics.value.lines.length > 0)
+const alreadyTranslated = computed(() => isAlreadyTranslated(rawLyrics.value, parsedLyrics.value))
 
 const activeLineIndex = computed(() => {
   if (!parsedLyrics.value.hasTimestamps) return -1
@@ -104,6 +114,65 @@ async function handleDeleteLyrics(): Promise<void> {
     showToast('已删除歌词', 'success')
   } catch (error) {
     showToast(error instanceof Error ? error.message : '删除歌词失败', 'error')
+  }
+}
+
+async function handleConvertToSimplified(): Promise<void> {
+  const track = currentTrack.value
+  if (!track || !rawLyrics.value || isConverting.value || isTranslating.value) return
+
+  const simplified = convertLyricsToSimplified(rawLyrics.value)
+  if (simplified === rawLyrics.value) {
+    showToast('当前歌词已是简体', 'info')
+    return
+  }
+
+  isConverting.value = true
+  try {
+    await saveTrackLyrics(track.hash, simplified)
+    if (currentTrack.value?.hash === track.hash) {
+      rawLyrics.value = simplified
+    }
+    showToast('已转换为简体并保存', 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : '繁转简保存失败', 'error')
+  } finally {
+    isConverting.value = false
+  }
+}
+
+async function handleTranslateLyrics(): Promise<void> {
+  const track = currentTrack.value
+  if (!track || !hasLyrics.value || alreadyTranslated.value || isTranslating.value) return
+
+  if (!settings.value.llmApiKey.trim()) {
+    showToast('请先在「设置 - AI 歌词翻译」中配置 API Key', 'error')
+    return
+  }
+
+  const parsedSnapshot = parsedLyrics.value
+  const sourceLines = parsedSnapshot.lines.map((line) => line.texts[0] ?? '')
+  const targetHash = track.hash
+
+  isTranslating.value = true
+  try {
+    const translations = await window.api.lyrics.translate(sourceLines, {
+      title: track.title,
+      artist: track.artist
+    })
+    const bilingual = buildBilingualLrc(parsedSnapshot, translations)
+    await saveTrackLyrics(targetHash, bilingual)
+    if (currentTrack.value?.hash === targetHash) {
+      rawLyrics.value = bilingual
+      void nextTick(() => {
+        scrollActiveLineIntoCenter('auto')
+      })
+    }
+    showToast('歌词翻译完成并已保存', 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : '翻译歌词失败', 'error')
+  } finally {
+    isTranslating.value = false
   }
 }
 
@@ -195,7 +264,33 @@ onUnmounted(() => {
             </button>
 
             <div class="topbar-actions">
-              <button type="button" class="topbar-btn" @click="isSearchDialogOpen = true">
+              <button
+                v-if="hasLyrics"
+                type="button"
+                class="topbar-btn"
+                :disabled="isConverting || isTranslating"
+                @click="handleConvertToSimplified"
+              >
+                {{ isConverting ? '转换中...' : '繁转简' }}
+              </button>
+
+              <button
+                v-if="hasLyrics"
+                type="button"
+                class="topbar-btn"
+                :class="{ 'topbar-btn--done': alreadyTranslated }"
+                :disabled="isTranslating || isConverting || alreadyTranslated"
+                @click="handleTranslateLyrics"
+              >
+                {{ isTranslating ? '翻译中...' : alreadyTranslated ? '已翻译' : '翻译歌词' }}
+              </button>
+
+              <button
+                type="button"
+                class="topbar-btn"
+                :disabled="isTranslating"
+                @click="isSearchDialogOpen = true"
+              >
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -215,6 +310,7 @@ onUnmounted(() => {
                 v-if="rawLyrics"
                 type="button"
                 class="topbar-btn topbar-btn--danger"
+                :disabled="isTranslating || isConverting"
                 @click="handleDeleteLyrics"
               >
                 删除歌词
@@ -306,7 +402,12 @@ onUnmounted(() => {
                   }"
                   @click="handleLineClick(line.time)"
                 >
-                  <p v-for="(text, subIndex) in line.texts" :key="subIndex" class="lyric-text">
+                  <p
+                    v-for="(text, subIndex) in line.texts"
+                    :key="subIndex"
+                    class="lyric-text"
+                    :class="subIndex === 0 ? 'lyric-text--original' : 'lyric-text--translation'"
+                  >
                     {{ text }}
                   </p>
                 </div>
@@ -405,11 +506,20 @@ onUnmounted(() => {
   height: 15px;
 }
 
-.topbar-btn:hover {
+.topbar-btn:hover:not(:disabled) {
   background-color: var(--color-hover);
 }
 
-.topbar-btn--danger:hover {
+.topbar-btn:disabled {
+  opacity: 0.55;
+}
+
+.topbar-btn--done {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.topbar-btn--danger:hover:not(:disabled) {
   background-color: rgba(225, 29, 72, 0.16);
   color: #f43f5e;
 }
@@ -609,11 +719,22 @@ onUnmounted(() => {
   opacity: 1;
 }
 
-.lyric-line.is-active .lyric-text:first-child {
+.lyric-line.is-active .lyric-text--original {
   color: var(--color-accent);
 }
 
 .lyric-text {
   word-break: break-word;
+}
+
+.lyric-text--translation {
+  font-size: 0.84em;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.lyric-line.is-active .lyric-text--translation {
+  color: var(--color-text);
+  opacity: 0.88;
 }
 </style>

@@ -12,6 +12,7 @@ import {
   uploadCoverDataUrl,
   uploadTrackToServer
 } from './upload'
+import { translateLyricsLines, type TranslateTrackMeta } from './translate'
 import type { AppSettings } from '../shared/settings'
 import type { UploadTrackPayload } from '../shared/upload'
 
@@ -186,6 +187,10 @@ function registerSettingsIpc(): void {
 
   ipcMain.handle('upload:track', (_event, payload: UploadTrackPayload) => {
     return uploadTrackToServer(payload)
+  })
+
+  ipcMain.handle('lyrics:translate', (_event, lines: string[], meta?: TranslateTrackMeta) => {
+    return translateLyricsLines(lines, meta)
   })
 }
 

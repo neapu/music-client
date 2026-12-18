@@ -49,11 +49,16 @@ export interface UploadAPI {
   uploadTrack: (payload: UploadTrackPayload) => Promise<UploadTrackResult>
 }
 
+export interface LyricsAPI {
+  translate: (lines: string[], meta?: { title?: string; artist?: string }) => Promise<string[]>
+}
+
 export interface CustomAPI {
   window: WindowControlsAPI
   settings: SettingsAPI
   http: HttpAPI
   upload: UploadAPI
+  lyrics: LyricsAPI
 }
 
 const api: CustomAPI = {
@@ -88,6 +93,9 @@ const api: CustomAPI = {
     selectCover: () => ipcRenderer.invoke('upload:select-cover'),
     uploadCover: (coverDataUrl) => ipcRenderer.invoke('upload:cover', coverDataUrl),
     uploadTrack: (payload) => ipcRenderer.invoke('upload:track', payload)
+  },
+  lyrics: {
+    translate: (lines, meta) => ipcRenderer.invoke('lyrics:translate', lines, meta)
   }
 }
 

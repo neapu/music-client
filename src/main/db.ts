@@ -2,7 +2,14 @@ import { app } from 'electron'
 import { existsSync, mkdirSync } from 'fs'
 import { basename, join } from 'path'
 import { DatabaseSync } from 'node:sqlite'
-import { DEFAULT_SETTINGS, VALID_THEMES, type AppSettings, type ThemeId } from '../shared/settings'
+import {
+  DEFAULT_SETTINGS,
+  VALID_LLM_PROVIDERS,
+  VALID_THEMES,
+  type AppSettings,
+  type LlmProvider,
+  type ThemeId
+} from '../shared/settings'
 
 let db: DatabaseSync | null = null
 
@@ -102,6 +109,20 @@ export function getSettings(): AppSettings {
           result.outputDeviceId = row.value
         }
         break
+      case 'llmProvider':
+        if (VALID_LLM_PROVIDERS.has(row.value as LlmProvider)) {
+          result.llmProvider = row.value as LlmProvider
+        }
+        break
+      case 'llmBaseUrl':
+        result.llmBaseUrl = row.value
+        break
+      case 'llmApiKey':
+        result.llmApiKey = row.value
+        break
+      case 'llmModel':
+        result.llmModel = row.value
+        break
     }
   }
 
@@ -130,7 +151,15 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     outputDeviceId:
       typeof partial.outputDeviceId === 'string' && partial.outputDeviceId.trim()
         ? partial.outputDeviceId.trim()
-        : current.outputDeviceId
+        : current.outputDeviceId,
+    llmProvider:
+      partial.llmProvider && VALID_LLM_PROVIDERS.has(partial.llmProvider)
+        ? partial.llmProvider
+        : current.llmProvider,
+    llmBaseUrl:
+      typeof partial.llmBaseUrl === 'string' ? partial.llmBaseUrl.trim() : current.llmBaseUrl,
+    llmApiKey: typeof partial.llmApiKey === 'string' ? partial.llmApiKey.trim() : current.llmApiKey,
+    llmModel: typeof partial.llmModel === 'string' ? partial.llmModel.trim() : current.llmModel
   }
 
   const upsert = instance.prepare(`
@@ -150,6 +179,10 @@ export function updateSettings(partial: Partial<AppSettings>): AppSettings {
     upsert.run('backgroundBlur', String(next.backgroundBlur), now)
     upsert.run('backgroundOpacity', String(next.backgroundOpacity), now)
     upsert.run('outputDeviceId', next.outputDeviceId, now)
+    upsert.run('llmProvider', next.llmProvider, now)
+    upsert.run('llmBaseUrl', next.llmBaseUrl, now)
+    upsert.run('llmApiKey', next.llmApiKey, now)
+    upsert.run('llmModel', next.llmModel, now)
     instance.exec('COMMIT')
   } catch (error) {
     instance.exec('ROLLBACK')

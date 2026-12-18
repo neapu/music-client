@@ -5,7 +5,7 @@ import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
 import { THEME_PRESETS } from '../constants/themes'
-import type { ThemeId } from '../../../shared/settings'
+import { LLM_PROVIDER_DEFAULTS, type LlmProvider, type ThemeId } from '../../../shared/settings'
 
 const { settings, backgroundUrl, saveSettings, pickBackground, removeBackground } = useSettings()
 const { outputDevices, isRefreshing, refreshDevices } = useAudioDevices()
@@ -18,6 +18,12 @@ const blurValue = ref(settings.value.backgroundBlur)
 const opacityValue = ref(settings.value.backgroundOpacity)
 const selectedDrive = ref('auto')
 const selectedOutputDevice = ref(settings.value.outputDeviceId)
+const llmProviderInput = ref<LlmProvider>(settings.value.llmProvider)
+const llmBaseUrlInput = ref(settings.value.llmBaseUrl)
+const llmApiKeyInput = ref(settings.value.llmApiKey)
+const llmModelInput = ref(settings.value.llmModel)
+const showApiKey = ref(false)
+const llmSaveFeedback = ref('')
 
 const isSavedOutputMissing = computed(() => {
   const id = selectedOutputDevice.value
@@ -33,6 +39,34 @@ watch(
   () => settings.value.outputDeviceId,
   (val) => {
     selectedOutputDevice.value = val
+  }
+)
+
+watch(
+  () => settings.value.llmProvider,
+  (val) => {
+    llmProviderInput.value = val
+  }
+)
+
+watch(
+  () => settings.value.llmBaseUrl,
+  (val) => {
+    llmBaseUrlInput.value = val
+  }
+)
+
+watch(
+  () => settings.value.llmApiKey,
+  (val) => {
+    llmApiKeyInput.value = val
+  }
+)
+
+watch(
+  () => settings.value.llmModel,
+  (val) => {
+    llmModelInput.value = val
   }
 )
 
@@ -108,6 +142,34 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   const list = await refreshDevices()
   showToast(`已刷新音频输出设备（共 ${list.length} 项）`, 'info')
 }
+
+const handleLlmProviderChange = (): void => {
+  const nextProvider = llmProviderInput.value
+  const otherProvider: LlmProvider = nextProvider === 'anthropic' ? 'openai' : 'anthropic'
+  const currentBase = llmBaseUrlInput.value.trim()
+  const currentModel = llmModelInput.value.trim()
+
+  if (!currentBase || currentBase === LLM_PROVIDER_DEFAULTS[otherProvider].baseUrl) {
+    llmBaseUrlInput.value = LLM_PROVIDER_DEFAULTS[nextProvider].baseUrl
+  }
+  if (!currentModel || currentModel === LLM_PROVIDER_DEFAULTS[otherProvider].model) {
+    llmModelInput.value = LLM_PROVIDER_DEFAULTS[nextProvider].model
+  }
+}
+
+const handleSaveLlmSettings = async (): Promise<void> => {
+  const provider = llmProviderInput.value
+  await saveSettings({
+    llmProvider: provider,
+    llmBaseUrl: llmBaseUrlInput.value.trim() || LLM_PROVIDER_DEFAULTS[provider].baseUrl,
+    llmApiKey: llmApiKeyInput.value.trim(),
+    llmModel: llmModelInput.value.trim() || LLM_PROVIDER_DEFAULTS[provider].model
+  })
+  llmSaveFeedback.value = '已保存'
+  setTimeout(() => {
+    llmSaveFeedback.value = ''
+  }, 2000)
+}
 </script>
 
 <template>
@@ -175,6 +237,72 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
           {{ isRefreshing ? '刷新中...' : '刷新设备' }}
         </button>
       </div>
+    </div>
+
+    <!-- AI 歌词翻译 -->
+    <div class="settings-card">
+      <div class="card-title">AI 歌词翻译</div>
+      <p class="card-desc">配置大模型接口用于将外文歌词翻译为中文，兼容 Anthropic 与 OpenAI 格式</p>
+      <form class="llm-form" @submit.prevent="handleSaveLlmSettings">
+        <div class="llm-row">
+          <label class="llm-field">
+            <span class="llm-label">API 格式</span>
+            <select
+              v-model="llmProviderInput"
+              class="select-input"
+              aria-label="API 格式"
+              @change="handleLlmProviderChange"
+            >
+              <option value="anthropic">Anthropic API</option>
+              <option value="openai">OpenAI API</option>
+            </select>
+          </label>
+
+          <label class="llm-field">
+            <span class="llm-label">模型名称</span>
+            <input
+              v-model="llmModelInput"
+              type="text"
+              class="text-input"
+              :placeholder="LLM_PROVIDER_DEFAULTS[llmProviderInput].model"
+              aria-label="模型名称"
+            />
+          </label>
+        </div>
+
+        <label class="llm-field">
+          <span class="llm-label">API Base URL</span>
+          <input
+            v-model="llmBaseUrlInput"
+            type="url"
+            class="text-input"
+            :placeholder="LLM_PROVIDER_DEFAULTS[llmProviderInput].baseUrl"
+            aria-label="API Base URL"
+          />
+        </label>
+
+        <label class="llm-field">
+          <span class="llm-label">API Key</span>
+          <div class="key-input-row">
+            <input
+              v-model="llmApiKeyInput"
+              :type="showApiKey ? 'text' : 'password'"
+              class="text-input"
+              placeholder="输入 API Key（保存在本地 SQLite 数据库）"
+              autocomplete="off"
+              aria-label="API Key"
+            />
+            <button type="button" class="ghost-btn" @click="showApiKey = !showApiKey">
+              {{ showApiKey ? '隐藏' : '显示' }}
+            </button>
+          </div>
+        </label>
+
+        <div class="llm-actions">
+          <button type="submit" class="primary-btn">保存配置</button>
+          <span v-if="llmSaveFeedback" class="save-tip">{{ llmSaveFeedback }}</span>
+        </div>
+      </form>
     </div>
 
     <!-- 颜色主题 -->
@@ -329,7 +457,7 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
 }
 
 .text-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   height: 36px;
   padding: 0 12px;
@@ -339,6 +467,7 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   color: var(--color-text);
   font-size: 13px;
   outline: none;
+  flex-shrink: 0;
   transition: border-color 0.15s ease;
 }
 
@@ -353,7 +482,7 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
 }
 
 .select-input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   height: 36px;
   padding: 0 12px;
@@ -364,7 +493,15 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   font-size: 13px;
   outline: none;
   cursor: pointer;
+  flex-shrink: 0;
   transition: border-color 0.15s ease;
+}
+
+.server-form > .text-input,
+.key-input-row > .text-input,
+.select-row > .select-input {
+  flex: 1;
+  width: auto;
 }
 
 .select-input:focus {
@@ -413,6 +550,44 @@ const handleRefreshOutputDevices = async (): Promise<void> => {
   font-size: 12px;
   font-weight: 500;
   color: var(--color-accent);
+}
+
+.llm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.llm-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.llm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.llm-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted);
+}
+
+.key-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.llm-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
 }
 
 /* Themes */

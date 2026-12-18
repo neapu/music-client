@@ -24,6 +24,7 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "music-metadata": "^13.6.1",
+    "opencc-js": "^1.4.2",
     "vue-router": "^5.7.5"
   },
   "devDependencies": {
