@@ -17,7 +17,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  serverUrl: '',
+  serverUrl: 'http://localhost:6782',
   theme: 'dark-emerald',
   backgroundImage: '',
   backgroundBlur: 12,

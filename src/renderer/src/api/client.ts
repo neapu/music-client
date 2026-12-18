@@ -1,0 +1,85 @@
+import { DEFAULT_SETTINGS } from '../../../shared/settings'
+import { useSettings } from '../composables/useSettings'
+import type { Playlist, PlaylistDetail } from './types'
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+export function getApiBaseUrl(): string {
+  const { settings } = useSettings()
+  const raw = settings.value.serverUrl.trim() || DEFAULT_SETTINGS.serverUrl
+  return raw.replace(/\/+$/, '')
+}
+
+export function getCoverUrl(coverHash: string): string {
+  return `${getApiBaseUrl()}/api/v1/covers/${encodeURIComponent(coverHash)}`
+}
+
+async function requestJson<T>(
+  path: string,
+  options?: { method?: string; headers?: Record<string, string>; body?: string }
+): Promise<T> {
+  const url = `${getApiBaseUrl()}${path}`
+  const response = await window.api.http.request({
+    url,
+    method: options?.method,
+    headers: options?.headers,
+    body: options?.body
+  })
+
+  if (!response.ok) {
+    let message = `请求失败 (${response.status})`
+    try {
+      const data = JSON.parse(response.text) as { error?: string }
+      if (data?.error) {
+        message = data.error
+      }
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new ApiError(response.status, message)
+  }
+
+  if (!response.text) {
+    return undefined as T
+  }
+
+  return JSON.parse(response.text) as T
+}
+
+export async function fetchPlaylists(): Promise<Playlist[]> {
+  return requestJson<Playlist[]>('/api/v1/playlists')
+}
+
+export async function fetchPlaylistDetail(id: number): Promise<PlaylistDetail> {
+  return requestJson<PlaylistDetail>(`/api/v1/playlists/${id}`)
+}
+
+export async function createPlaylist(name: string): Promise<Playlist> {
+  return requestJson<Playlist>('/api/v1/playlists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  })
+}
+
+export async function renamePlaylist(id: number, name: string): Promise<Playlist> {
+  return requestJson<Playlist>(`/api/v1/playlists/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  })
+}
+
+export async function deletePlaylist(id: number): Promise<void> {
+  await requestJson<void>(`/api/v1/playlists/${id}`, {
+    method: 'DELETE'
+  })
+}

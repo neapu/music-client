@@ -1,26 +1,130 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-
-interface PlaylistItem {
-  id: string
-  name: string
-}
+import { usePlaylists } from '../composables/usePlaylists'
+import { useSettings } from '../composables/useSettings'
+import CreatePlaylistDialog from './CreatePlaylistDialog.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import type { Playlist } from '../api/types'
 
 const route = useRoute()
 const router = useRouter()
 const isCollapsed = ref(false)
 
-const playlists = ref<PlaylistItem[]>([
-  { id: '1', name: '我喜欢的音乐' },
-  { id: '2', name: '深夜循环' },
-  { id: '3', name: '工作专注 Pure' },
-  { id: '4', name: '通勤歌单' },
-  { id: '5', name: '周末放松' },
-  { id: '6', name: '华语精选' },
-  { id: '7', name: '独立摇滚' },
-  { id: '8', name: '电子氛围' }
-])
+const isPlaylistDialogOpen = ref(false)
+const editingPlaylist = ref<Playlist | null>(null)
+
+const isDeleteDialogOpen = ref(false)
+const deletingPlaylist = ref<Playlist | null>(null)
+const isDeleting = ref(false)
+const deleteError = ref('')
+
+const contextMenu = ref<{
+  visible: boolean
+  x: number
+  y: number
+  playlist: Playlist | null
+}>({
+  visible: false,
+  x: 0,
+  y: 0,
+  playlist: null
+})
+
+const { playlists, isLoading, errorMessage, loadPlaylists, removePlaylist } = usePlaylists()
+const { settings, isLoaded } = useSettings()
+
+const openCreateDialog = (): void => {
+  editingPlaylist.value = null
+  isPlaylistDialogOpen.value = true
+}
+
+const handlePlaylistCreated = (created: Playlist): void => {
+  void router.push(`/playlist/${created.id}`)
+}
+
+const closeContextMenu = (): void => {
+  if (contextMenu.value.visible) {
+    contextMenu.value.visible = false
+    contextMenu.value.playlist = null
+  }
+}
+
+const openContextMenu = (event: MouseEvent, playlist: Playlist): void => {
+  const menuWidth = 132
+  const menuHeight = 76
+  const x = Math.min(event.clientX, window.innerWidth - menuWidth - 8)
+  const y = Math.min(event.clientY, window.innerHeight - menuHeight - 8)
+  contextMenu.value = {
+    visible: true,
+    x: Math.max(8, x),
+    y: Math.max(8, y),
+    playlist
+  }
+}
+
+const handleEditFromMenu = (): void => {
+  const target = contextMenu.value.playlist
+  closeContextMenu()
+  if (!target) return
+  editingPlaylist.value = target
+  isPlaylistDialogOpen.value = true
+}
+
+const handleDeleteFromMenu = (): void => {
+  const target = contextMenu.value.playlist
+  closeContextMenu()
+  if (!target) return
+  deletingPlaylist.value = target
+  deleteError.value = ''
+  isDeleteDialogOpen.value = true
+}
+
+const confirmDelete = async (): Promise<void> => {
+  const target = deletingPlaylist.value
+  if (!target) return
+
+  isDeleting.value = true
+  deleteError.value = ''
+  try {
+    await removePlaylist(target.id)
+    isDeleteDialogOpen.value = false
+    if (route.name === 'playlist' && route.params.id === String(target.id)) {
+      void router.push('/library')
+    }
+  } catch (error) {
+    deleteError.value = error instanceof Error ? error.message : '删除歌单失败'
+  } finally {
+    isDeleting.value = false
+  }
+}
+
+const handleGlobalKeydown = (event: KeyboardEvent): void => {
+  if (event.key === 'Escape') {
+    closeContextMenu()
+  }
+}
+
+onMounted(() => {
+  if (isLoaded.value) {
+    void loadPlaylists()
+  }
+  window.addEventListener('mousedown', closeContextMenu)
+  window.addEventListener('blur', closeContextMenu)
+  window.addEventListener('keydown', handleGlobalKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mousedown', closeContextMenu)
+  window.removeEventListener('blur', closeContextMenu)
+  window.removeEventListener('keydown', handleGlobalKeydown)
+})
+
+watch([isLoaded, () => settings.value.serverUrl], ([loaded]) => {
+  if (loaded) {
+    void loadPlaylists()
+  }
+})
 
 const fixedItems: Array<{
   key: 'library' | 'cd' | 'upload' | 'settings'
@@ -128,7 +232,13 @@ const fixedItems: Array<{
     <div class="sidebar-bottom">
       <div v-if="!isCollapsed" class="playlist-header">
         <span class="playlist-heading">我的歌单</span>
-        <button type="button" class="add-playlist-btn" aria-label="新建歌单" title="新建歌单">
+        <button
+          type="button"
+          class="add-playlist-btn"
+          aria-label="新建歌单"
+          title="新建歌单"
+          @click="openCreateDialog"
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -144,16 +254,14 @@ const fixedItems: Array<{
         </button>
       </div>
 
-      <div class="playlist-scroll" role="list" aria-label="歌单列表">
+      <div v-if="isCollapsed" class="playlist-collapsed">
         <button
-          v-for="playlist in playlists"
-          :key="playlist.id"
           type="button"
-          role="listitem"
-          class="nav-item playlist-item"
-          :class="{ 'is-active': route.name === 'playlist' && route.params.id === playlist.id }"
-          :title="isCollapsed ? playlist.name : undefined"
-          @click="router.push(`/playlist/${playlist.id}`)"
+          class="nav-item"
+          :class="{ 'is-active': route.name === 'playlist' }"
+          title="我的歌单"
+          aria-label="展开我的歌单"
+          @click="isCollapsed = false"
         >
           <svg
             class="nav-icon"
@@ -171,7 +279,52 @@ const fixedItems: Array<{
             <path d="M19 10v8" />
             <circle cx="17" cy="18" r="2" />
           </svg>
-          <span v-if="!isCollapsed" class="nav-label">{{ playlist.name }}</span>
+        </button>
+      </div>
+
+      <div
+        v-else
+        class="playlist-scroll"
+        role="list"
+        aria-label="歌单列表"
+        @scroll="closeContextMenu"
+      >
+        <div v-if="isLoading && playlists.length === 0" class="playlist-status">加载中...</div>
+        <div v-else-if="errorMessage && playlists.length === 0" class="playlist-status">
+          <span class="playlist-error">{{ errorMessage }}</span>
+          <button type="button" class="retry-btn" @click="loadPlaylists">重试</button>
+        </div>
+        <div v-else-if="playlists.length === 0" class="playlist-status">暂无歌单</div>
+        <button
+          v-for="playlist in playlists"
+          :key="playlist.id"
+          type="button"
+          role="listitem"
+          class="nav-item playlist-item"
+          :class="{
+            'is-active': route.name === 'playlist' && route.params.id === String(playlist.id)
+          }"
+          @click="router.push(`/playlist/${playlist.id}`)"
+          @contextmenu.prevent="openContextMenu($event, playlist)"
+        >
+          <svg
+            class="nav-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3 6h13" />
+            <path d="M3 12h13" />
+            <path d="M3 18h9" />
+            <path d="M19 10v8" />
+            <circle cx="17" cy="18" r="2" />
+          </svg>
+          <span class="nav-label">{{ playlist.name }}</span>
+          <span class="playlist-count">{{ playlist.track_count }}</span>
         </button>
       </div>
     </div>
@@ -201,6 +354,45 @@ const fixedItems: Array<{
         </svg>
       </button>
     </div>
+
+    <!-- Playlist Context Menu -->
+    <Teleport to="body">
+      <div
+        v-if="contextMenu.visible"
+        class="context-menu"
+        role="menu"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+        @mousedown.stop
+      >
+        <button type="button" class="context-menu-item" role="menuitem" @click="handleEditFromMenu">
+          编辑
+        </button>
+        <button
+          type="button"
+          class="context-menu-item context-menu-item--danger"
+          role="menuitem"
+          @click="handleDeleteFromMenu"
+        >
+          删除
+        </button>
+      </div>
+    </Teleport>
+
+    <CreatePlaylistDialog
+      v-model:open="isPlaylistDialogOpen"
+      :playlist="editingPlaylist"
+      @created="handlePlaylistCreated"
+    />
+
+    <ConfirmDialog
+      v-model:open="isDeleteDialogOpen"
+      title="删除歌单"
+      :message="`确定要删除歌单「${deletingPlaylist?.name ?? ''}」吗？歌单内的曲目不会被删除。`"
+      confirm-text="删除"
+      :loading="isDeleting"
+      :error="deleteError"
+      @confirm="confirmDelete"
+    />
   </aside>
 </template>
 
@@ -252,7 +444,7 @@ const fixedItems: Array<{
   border-radius: 6px;
   background: transparent;
   color: var(--color-text-muted);
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -288,7 +480,8 @@ const fixedItems: Array<{
   font-size: 13px;
   font-weight: 500;
   text-align: left;
-  cursor: pointer;
+  cursor: default;
+  flex-shrink: 0;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -363,7 +556,7 @@ const fixedItems: Array<{
   border-radius: 6px;
   background: transparent;
   color: var(--color-text-muted);
-  cursor: pointer;
+  cursor: default;
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
@@ -379,6 +572,11 @@ const fixedItems: Array<{
   color: var(--color-text);
 }
 
+.playlist-collapsed {
+  display: flex;
+  flex-direction: column;
+}
+
 .playlist-scroll {
   display: flex;
   flex-direction: column;
@@ -392,5 +590,79 @@ const fixedItems: Array<{
 
 .playlist-scroll::-webkit-scrollbar {
   width: 4px;
+}
+
+.playlist-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.playlist-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.playlist-error {
+  word-break: break-word;
+}
+
+.retry-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12px;
+  cursor: default;
+}
+
+.retry-btn:hover {
+  background-color: var(--color-hover);
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  min-width: 124px;
+  padding: 4px;
+  border-radius: 8px;
+  background-color: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  user-select: none;
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: default;
+  transition: background-color 0.12s ease;
+}
+
+.context-menu-item:hover {
+  background-color: var(--color-hover);
+}
+
+.context-menu-item--danger:hover {
+  background-color: rgba(225, 29, 72, 0.16);
+  color: #f43f5e;
 }
 </style>

@@ -139,6 +139,26 @@ function registerSettingsIpc(): void {
     removeBackgroundFile(previous)
     return updateSettings({ backgroundImage: '' })
   })
+
+  ipcMain.handle(
+    'api:request',
+    async (
+      _event,
+      options: { url: string; method?: string; headers?: Record<string, string>; body?: string }
+    ) => {
+      const response = await net.fetch(options.url, {
+        method: options.method ?? 'GET',
+        headers: options.headers,
+        body: options.body
+      })
+      const text = await response.text()
+      return {
+        ok: response.ok,
+        status: response.status,
+        text
+      }
+    }
+  )
 }
 
 function registerBackgroundProtocol(): void {

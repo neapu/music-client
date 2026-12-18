@@ -17,9 +17,27 @@ export interface SettingsAPI {
   clearBackground: () => Promise<AppSettings>
 }
 
+export interface HttpRequestOptions {
+  url: string
+  method?: string
+  headers?: Record<string, string>
+  body?: string
+}
+
+export interface HttpResponse {
+  ok: boolean
+  status: number
+  text: string
+}
+
+export interface HttpAPI {
+  request: (options: HttpRequestOptions) => Promise<HttpResponse>
+}
+
 export interface CustomAPI {
   window: WindowControlsAPI
   settings: SettingsAPI
+  http: HttpAPI
 }
 
 const api: CustomAPI = {
@@ -43,6 +61,9 @@ const api: CustomAPI = {
     update: (partial) => ipcRenderer.invoke('settings:update', partial),
     selectBackground: () => ipcRenderer.invoke('settings:select-background'),
     clearBackground: () => ipcRenderer.invoke('settings:clear-background')
+  },
+  http: {
+    request: (options) => ipcRenderer.invoke('api:request', options)
   }
 }
 
