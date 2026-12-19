@@ -8,6 +8,10 @@ export interface ParsedAudioFile {
   album: string
   duration: number
   bitrate: number
+  sampleRate: number | null
+  bitsPerSample: number | null
+  codec: string | null
+  lossless: boolean | null
   coverDataUrl: string | null
   coverMimeType: string | null
 }
@@ -25,6 +29,10 @@ export interface UploadTrackPayload {
   album: string
   duration: number
   bitrate: number
+  sampleRate: number | null
+  bitsPerSample: number | null
+  codec: string | null
+  lossless: boolean | null
   coverDataUrl: string | null
   coverMimeType: string | null
 }

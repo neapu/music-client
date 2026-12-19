@@ -1,23 +1,63 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { ParsedAudioFile } from '../../../shared/upload'
+import { addTrackToPlaylist, ApiError } from '../api/client'
+import type { Playlist } from '../api/types'
+import CreatePlaylistDialog from '../components/CreatePlaylistDialog.vue'
+import { usePlaylists } from '../composables/usePlaylists'
+import { useSettings } from '../composables/useSettings'
+import { useToast } from '../composables/useToast'
+import { formatBitDepth, formatSampleRate } from '../utils/format'
 
 type ItemStatus = 'pending' | 'uploading' | 'created' | 'duplicate' | 'error'
+type PlaylistAddStatus = 'none' | 'added' | 'exists' | 'failed'
 
 interface UploadQueueItem extends ParsedAudioFile {
   id: string
   status: ItemStatus
   errorMessage: string
+  uploadedHash: string | null
+  playlistStatus: PlaylistAddStatus
+  playlistName: string
+  playlistError: string
 }
 
 const router = useRouter()
+const { playlists, loadPlaylists } = usePlaylists()
+const { settings } = useSettings()
+const { showToast } = useToast()
 
 const items = ref<UploadQueueItem[]>([])
+const selectedPlaylistId = ref<number | null>(null)
+const isCreatePlaylistOpen = ref(false)
 const isSelecting = ref(false)
 const isUploadingAll = ref(false)
 const isDragging = ref(false)
 let dragDepth = 0
+
+const selectedPlaylist = computed<Playlist | null>(() => {
+  if (selectedPlaylistId.value === null) return null
+  return playlists.value.find((pl) => pl.id === selectedPlaylistId.value) ?? null
+})
+
+onMounted(() => {
+  void loadPlaylists()
+})
+
+watch(
+  () => settings.value.serverUrl,
+  () => {
+    selectedPlaylistId.value = null
+    void loadPlaylists()
+  }
+)
+
+watch(playlists, (list) => {
+  if (selectedPlaylistId.value !== null && !list.some((pl) => pl.id === selectedPlaylistId.value)) {
+    selectedPlaylistId.value = null
+  }
+})
 
 const pendingCount = computed(
   () => items.value.filter((item) => item.status === 'pending' || item.status === 'error').length
@@ -56,7 +96,11 @@ function appendParsedFiles(selected: ParsedAudioFile[]): void {
       ...file,
       id: `${file.filePath}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       status: 'pending',
-      errorMessage: ''
+      errorMessage: '',
+      uploadedHash: null,
+      playlistStatus: 'none',
+      playlistName: '',
+      playlistError: ''
     }))
 
   items.value = [...items.value, ...newItems]
@@ -144,15 +188,78 @@ function handleClearAll(): void {
   items.value = []
 }
 
-async function uploadSingleItem(item: UploadQueueItem): Promise<void> {
-  if (!item.title.trim()) {
-    item.status = 'error'
-    item.errorMessage = '曲目标题不能为空'
+function handlePlaylistCreated(created: Playlist): void {
+  selectedPlaylistId.value = created.id
+  showToast(`已创建并选中歌单「${created.name}」`, 'success')
+}
+
+async function attachTrackToPlaylist(
+  item: UploadQueueItem,
+  hash: string,
+  targetPlaylist: Playlist
+): Promise<'added' | 'exists' | 'failed'> {
+  item.playlistName = targetPlaylist.name
+  item.playlistError = ''
+  try {
+    await addTrackToPlaylist(targetPlaylist.id, hash)
+    item.playlistStatus = 'added'
+    return 'added'
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      item.playlistStatus = 'exists'
+      return 'exists'
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      void loadPlaylists()
+      item.playlistStatus = 'failed'
+      item.playlistError = '目标歌单不存在，请重新选择或新建歌单'
+      return 'failed'
+    }
+    item.playlistStatus = 'failed'
+    item.playlistError = error instanceof Error ? error.message : '添加到歌单失败'
+    return 'failed'
+  }
+}
+
+async function handleRetryAddToPlaylist(item: UploadQueueItem): Promise<void> {
+  if (!item.uploadedHash || isAnyUploading.value) return
+  const targetPlaylist =
+    selectedPlaylist.value ?? playlists.value.find((pl) => pl.name === item.playlistName) ?? null
+  if (!targetPlaylist) {
+    showToast('目标歌单不存在，请重新选择歌单', 'error')
     return
   }
 
+  const outcome = await attachTrackToPlaylist(item, item.uploadedHash, targetPlaylist)
+  if (outcome === 'added') {
+    void loadPlaylists()
+    showToast(`已添加到「${targetPlaylist.name}」`, 'success')
+  } else if (outcome === 'exists') {
+    showToast(`该曲目已在「${targetPlaylist.name}」中`, 'info')
+  } else {
+    showToast(`添加到「${targetPlaylist.name}」失败`, 'error')
+  }
+}
+
+async function uploadSingleItem(
+  item: UploadQueueItem,
+  targetPlaylistOverride?: Playlist | null,
+  silent = false
+): Promise<{ uploaded: boolean; playlistOutcome: 'none' | 'added' | 'exists' | 'failed' }> {
+  if (!item.title.trim()) {
+    item.status = 'error'
+    item.errorMessage = '曲目标题不能为空'
+    return { uploaded: false, playlistOutcome: 'none' }
+  }
+
+  const targetPlaylist =
+    targetPlaylistOverride !== undefined ? targetPlaylistOverride : selectedPlaylist.value
+
   item.status = 'uploading'
   item.errorMessage = ''
+  item.playlistStatus = 'none'
+  item.playlistName = ''
+  item.playlistError = ''
 
   try {
     const res = await window.api.upload.uploadTrack({
@@ -163,24 +270,70 @@ async function uploadSingleItem(item: UploadQueueItem): Promise<void> {
       album: item.album.trim(),
       duration: item.duration,
       bitrate: item.bitrate,
+      sampleRate: item.sampleRate,
+      bitsPerSample: item.bitsPerSample,
+      codec: item.codec,
+      lossless: item.lossless,
       coverDataUrl: item.coverDataUrl,
       coverMimeType: item.coverMimeType
     })
     item.status = res.status
+    item.uploadedHash = res.hash
+
+    if (targetPlaylist) {
+      const playlistOutcome = await attachTrackToPlaylist(item, res.hash, targetPlaylist)
+      if (!silent) {
+        if (playlistOutcome === 'added') {
+          void loadPlaylists()
+          showToast(`已上传并添加到「${targetPlaylist.name}」`, 'success')
+        } else if (playlistOutcome === 'exists') {
+          showToast(`已上传，该曲目已在「${targetPlaylist.name}」中`, 'info')
+        } else {
+          showToast(`已上传，但添加到「${targetPlaylist.name}」失败`, 'error')
+        }
+      }
+      return { uploaded: true, playlistOutcome }
+    }
+
+    return { uploaded: true, playlistOutcome: 'none' }
   } catch (error) {
     item.status = 'error'
     item.errorMessage = error instanceof Error ? error.message : '上传失败'
+    return { uploaded: false, playlistOutcome: 'none' }
   }
 }
 
 async function handleUploadAll(): Promise<void> {
   if (isAnyUploading.value || pendingCount.value === 0) return
+  const targetPlaylist = selectedPlaylist.value
   isUploadingAll.value = true
+
+  let addedToPlaylist = 0
+  let existsInPlaylist = 0
+  let failedPlaylist = 0
+
   try {
     for (const item of items.value) {
       if (item.status === 'pending' || item.status === 'error') {
-        await uploadSingleItem(item)
+        const result = await uploadSingleItem(item, targetPlaylist, true)
+        if (result.playlistOutcome === 'added') addedToPlaylist += 1
+        else if (result.playlistOutcome === 'exists') existsInPlaylist += 1
+        else if (result.playlistOutcome === 'failed') failedPlaylist += 1
       }
+    }
+
+    if (targetPlaylist && (addedToPlaylist > 0 || existsInPlaylist > 0 || failedPlaylist > 0)) {
+      if (addedToPlaylist > 0) {
+        void loadPlaylists()
+      }
+      const parts: string[] = []
+      if (addedToPlaylist > 0) parts.push(`已添加 ${addedToPlaylist} 首`)
+      if (existsInPlaylist > 0) parts.push(`${existsInPlaylist} 首已在歌单中`)
+      if (failedPlaylist > 0) parts.push(`${failedPlaylist} 首加入失败`)
+      showToast(
+        `「${targetPlaylist.name}」：${parts.join('，')}`,
+        failedPlaylist > 0 && addedToPlaylist === 0 ? 'error' : 'success'
+      )
     }
   } finally {
     isUploadingAll.value = false
@@ -228,37 +381,81 @@ async function handleUploadAll(): Promise<void> {
 
     <template v-else>
       <div class="upload-toolbar">
-        <button
-          type="button"
-          class="ghost-btn"
-          :disabled="isSelecting || isAnyUploading"
-          @click="handleSelectFiles"
-        >
-          {{ isSelecting ? '解析中...' : '选择音乐文件' }}
-        </button>
+        <div class="playlist-target">
+          <label class="playlist-target-field">
+            <span class="playlist-target-label">添加到歌单</span>
+            <select
+              v-model="selectedPlaylistId"
+              class="playlist-select"
+              :disabled="isAnyUploading"
+              aria-label="上传同时添加到歌单"
+            >
+              <option :value="null">不添加到歌单</option>
+              <option v-if="playlists.length === 0" :value="-1" disabled>暂无歌单</option>
+              <option v-for="pl in playlists" :key="pl.id" :value="pl.id">
+                {{ pl.name }}
+              </option>
+            </select>
+          </label>
+          <button
+            type="button"
+            class="ghost-btn new-playlist-btn"
+            :disabled="isAnyUploading"
+            @click="isCreatePlaylistOpen = true"
+          >
+            + 新建歌单
+          </button>
+        </div>
 
-        <button type="button" class="ghost-btn" :disabled="isAnyUploading" @click="handleClearAll">
-          清空列表
-        </button>
+        <div class="toolbar-actions">
+          <button
+            type="button"
+            class="ghost-btn"
+            :disabled="isSelecting || isAnyUploading"
+            @click="handleSelectFiles"
+          >
+            {{ isSelecting ? '解析中...' : '选择音乐文件' }}
+          </button>
 
-        <button
-          v-if="pendingCount > 0"
-          type="button"
-          class="primary-btn"
-          :disabled="isAnyUploading"
-          @click="handleUploadAll"
-        >
-          {{ isUploadingAll ? '上传中...' : `确认上传 (${pendingCount})` }}
-        </button>
+          <button
+            type="button"
+            class="ghost-btn"
+            :disabled="isAnyUploading"
+            @click="handleClearAll"
+          >
+            清空列表
+          </button>
 
-        <button
-          v-else-if="completedCount > 0"
-          type="button"
-          class="primary-btn"
-          @click="router.push('/library')"
-        >
-          前往音乐库
-        </button>
+          <button
+            v-if="pendingCount > 0"
+            type="button"
+            class="primary-btn"
+            :disabled="isAnyUploading"
+            @click="handleUploadAll"
+          >
+            {{
+              isUploadingAll
+                ? '上传中...'
+                : selectedPlaylist
+                  ? `上传并加入歌单 (${pendingCount})`
+                  : `确认上传 (${pendingCount})`
+            }}
+          </button>
+
+          <template v-else-if="completedCount > 0">
+            <button
+              v-if="selectedPlaylist"
+              type="button"
+              class="ghost-btn"
+              @click="router.push(`/playlist/${selectedPlaylist.id}`)"
+            >
+              前往歌单
+            </button>
+            <button type="button" class="primary-btn" @click="router.push('/library')">
+              前往音乐库
+            </button>
+          </template>
+        </div>
       </div>
 
       <div class="upload-list-scroll">
@@ -323,11 +520,39 @@ async function handleUploadAll(): Promise<void> {
                   <span class="file-name" :title="item.fileName">{{ item.fileName }}</span>
                   <span class="file-specs">
                     {{ formatFileSize(item.fileSize) }} · {{ formatDuration(item.duration) }}
+                    <template v-if="formatBitDepth(item.bitsPerSample)">
+                      · {{ formatBitDepth(item.bitsPerSample) }}
+                    </template>
+                    <template v-if="formatSampleRate(item.sampleRate)">
+                      · {{ formatSampleRate(item.sampleRate) }}
+                    </template>
                     <template v-if="item.bitrate > 0"> · {{ item.bitrate }} kbps</template>
                   </span>
                 </div>
 
                 <div class="card-status-group">
+                  <span
+                    v-if="item.playlistStatus === 'added'"
+                    class="status-badge status-badge--playlist"
+                    :title="`已添加到「${item.playlistName}」`"
+                  >
+                    已加入「{{ item.playlistName }}」
+                  </span>
+                  <span
+                    v-else-if="item.playlistStatus === 'exists'"
+                    class="status-badge status-badge--pending"
+                    :title="`已在「${item.playlistName}」中`"
+                  >
+                    已在歌单中
+                  </span>
+                  <span
+                    v-else-if="item.playlistStatus === 'failed'"
+                    class="status-badge status-badge--error"
+                    :title="item.playlistError"
+                  >
+                    加入歌单失败
+                  </span>
+
                   <span class="status-badge" :class="`status-badge--${item.status}`">
                     <template v-if="item.status === 'pending'">待上传</template>
                     <template v-else-if="item.status === 'uploading'">上传中...</template>
@@ -335,6 +560,16 @@ async function handleUploadAll(): Promise<void> {
                     <template v-else-if="item.status === 'duplicate'">库中已存在</template>
                     <template v-else>上传失败</template>
                   </span>
+
+                  <button
+                    v-if="item.playlistStatus === 'failed' && item.uploadedHash"
+                    type="button"
+                    class="mini-btn mini-btn--accent"
+                    :disabled="isAnyUploading"
+                    @click="handleRetryAddToPlaylist(item)"
+                  >
+                    重试加入
+                  </button>
 
                   <button
                     v-if="item.status === 'pending' || item.status === 'error'"
@@ -405,11 +640,16 @@ async function handleUploadAll(): Promise<void> {
               </div>
 
               <p v-if="item.errorMessage" class="item-error">{{ item.errorMessage }}</p>
+              <p v-if="item.playlistError" class="item-error">
+                添加到歌单失败：{{ item.playlistError }}
+              </p>
             </div>
           </article>
         </div>
       </div>
     </template>
+
+    <CreatePlaylistDialog v-model:open="isCreatePlaylistOpen" @created="handlePlaylistCreated" />
   </section>
 </template>
 
@@ -435,12 +675,71 @@ async function handleUploadAll(): Promise<void> {
 .upload-toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 16px 32px;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-surface);
   backdrop-filter: blur(12px);
+  flex-shrink: 0;
+}
+
+.playlist-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.playlist-target-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.playlist-target-label {
+  font-size: 13px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.new-playlist-btn {
+  padding: 0 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.playlist-select {
+  height: 36px;
+  min-width: 180px;
+  max-width: 260px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-size: 13px;
+  outline: none;
+  cursor: default;
+  transition: border-color 0.15s ease;
+}
+
+.playlist-select:focus {
+  border-color: var(--color-accent);
+}
+
+.playlist-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex-shrink: 0;
 }
 
@@ -652,6 +951,15 @@ async function handleUploadAll(): Promise<void> {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-badge--playlist {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
 }
 
 .status-badge--pending {

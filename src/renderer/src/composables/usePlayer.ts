@@ -18,6 +18,7 @@ const currentTime = ref(0)
 const duration = ref(0)
 const volume = ref(72)
 const isMuted = ref(false)
+const playbackRate = ref(1)
 const playMode = ref<PlayMode>('list')
 const stopAfterCurrent = ref(false)
 
@@ -79,6 +80,7 @@ function createAudioElement(): SinkCapableAudioElement {
   audio.preload = 'auto'
   audio.volume = volume.value / 100
   audio.muted = isMuted.value
+  audio.playbackRate = playbackRate.value
 
   audio.addEventListener('timeupdate', () => {
     if (audio !== audioInstance) return
@@ -336,6 +338,7 @@ export interface UsePlayerReturn {
   duration: Ref<number>
   volume: Ref<number>
   isMuted: Ref<boolean>
+  playbackRate: Ref<number>
   playMode: Ref<PlayMode>
   stopAfterCurrent: Ref<boolean>
   playFromList: (tracks: Track[], startHash: string) => void
@@ -344,6 +347,8 @@ export interface UsePlayerReturn {
   playNext: () => void
   playPrev: () => void
   seek: (seconds: number) => void
+  getAccurateCurrentTime: () => number
+  setPlaybackRate: (rate: number) => void
   setVolume: (nextVolume: number) => void
   toggleMute: () => void
   cyclePlayMode: () => void
@@ -514,6 +519,21 @@ export function usePlayer(): UsePlayerReturn {
     stopAndReset()
   }
 
+  function getAccurateCurrentTime(): number {
+    if (audioInstance && Number.isFinite(audioInstance.currentTime)) {
+      return audioInstance.currentTime
+    }
+    return currentTime.value
+  }
+
+  function setPlaybackRate(rate: number): void {
+    const clamped = Math.max(0.25, Math.min(2, rate))
+    playbackRate.value = clamped
+    if (audioInstance) {
+      audioInstance.playbackRate = clamped
+    }
+  }
+
   function stopCdPlayback(discId?: string): void {
     stopCdPlaybackInternal(discId)
   }
@@ -555,6 +575,7 @@ export function usePlayer(): UsePlayerReturn {
     duration,
     volume,
     isMuted,
+    playbackRate,
     playMode,
     stopAfterCurrent,
     playFromList,
@@ -563,6 +584,8 @@ export function usePlayer(): UsePlayerReturn {
     playNext,
     playPrev,
     seek,
+    getAccurateCurrentTime,
+    setPlaybackRate,
     setVolume,
     toggleMute,
     cyclePlayMode,

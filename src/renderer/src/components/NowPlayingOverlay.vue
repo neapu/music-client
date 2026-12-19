@@ -5,14 +5,25 @@ import type { Track } from '../api/types'
 import { usePlayer } from '../composables/usePlayer'
 import { useSettings } from '../composables/useSettings'
 import { useToast } from '../composables/useToast'
-import { formatAudioFormat, formatBitrate, formatTrackMeta } from '../utils/format'
+import {
+  formatAudioFormat,
+  formatBitDepth,
+  formatBitrate,
+  formatCodecLabel,
+  formatCodecWithContainer,
+  formatSampleRate,
+  formatTrackMeta,
+  getAudioQualityTier
+} from '../utils/format'
 import {
   buildBilingualLrc,
   convertLyricsToSimplified,
   findActiveLineIndex,
   isAlreadyTranslated,
-  parseLrc
+  parseLrc,
+  stripLyricsTranslation
 } from '../utils/lrc'
+import LyricsEditorDialog from './LyricsEditorDialog.vue'
 import LyricsSearchDialog from './LyricsSearchDialog.vue'
 
 const open = defineModel<boolean>('open', { default: false })
@@ -25,8 +36,10 @@ const rawLyrics = ref('')
 const isLoadingLyrics = ref(false)
 const isConverting = ref(false)
 const isTranslating = ref(false)
+const isClearingTranslation = ref(false)
 const lyricsError = ref('')
 const isSearchDialogOpen = ref(false)
+const isEditorDialogOpen = ref(false)
 const lyricsScrollRef = ref<HTMLDivElement | null>(null)
 const lineRefs = ref<Array<HTMLElement | null>>([])
 
@@ -38,6 +51,60 @@ const coverUrl = computed(() => {
   if (!currentTrack.value) return ''
   if (currentTrack.value.coverUrl) return currentTrack.value.coverUrl
   return currentTrack.value.cover_hash ? getCoverUrl(currentTrack.value.cover_hash) : ''
+})
+
+const qualityTier = computed(() =>
+  currentTrack.value ? getAudioQualityTier(currentTrack.value) : null
+)
+
+const primaryCodecBadge = computed(() => {
+  const track = currentTrack.value
+  if (!track) return ''
+  return formatCodecLabel(track.codec, track.mime_type)
+})
+
+const containerBadge = computed(() => {
+  const track = currentTrack.value
+  if (!track) return ''
+  const container = formatAudioFormat(track.mime_type)
+  const codec = primaryCodecBadge.value
+  if (
+    !container ||
+    container === 'AUDIO' ||
+    codec.toUpperCase().includes(container.toUpperCase())
+  ) {
+    return ''
+  }
+  return container
+})
+
+interface QualitySpecItem {
+  label: string
+  value: string
+}
+
+const qualitySpecs = computed<QualitySpecItem[]>(() => {
+  const track = currentTrack.value
+  if (!track) return []
+
+  const items: QualitySpecItem[] = []
+  const codecText = formatCodecWithContainer(track.codec, track.mime_type)
+  if (codecText) {
+    items.push({ label: '编码格式', value: codecText })
+  }
+  const bitrateText = formatBitrate(track.bitrate)
+  if (bitrateText) {
+    items.push({ label: '码率', value: bitrateText })
+  }
+  const sampleRateText = formatSampleRate(track.sample_rate)
+  if (sampleRateText) {
+    items.push({ label: '采样率', value: sampleRateText })
+  }
+  const bitDepthText = formatBitDepth(track.bits_per_sample)
+  if (bitDepthText) {
+    items.push({ label: '位深', value: bitDepthText })
+  }
+  return items
 })
 
 const parsedLyrics = computed(() => parseLrc(rawLyrics.value))
@@ -159,6 +226,34 @@ async function handleConvertToSimplified(): Promise<void> {
   }
 }
 
+async function handleClearTranslation(): Promise<void> {
+  const track = currentTrack.value
+  if (!track || !rawLyrics.value || !alreadyTranslated.value || isClearingTranslation.value) return
+
+  const stripped = stripLyricsTranslation(rawLyrics.value)
+  if (!stripped) {
+    showToast('当前歌词仅包含译文或格式异常，无法清除翻译', 'error')
+    return
+  }
+
+  const targetHash = track.hash
+  isClearingTranslation.value = true
+  try {
+    await saveLyricsForTrack(track, stripped)
+    if (currentTrack.value?.hash === targetHash) {
+      rawLyrics.value = stripped
+      void nextTick(() => {
+        scrollActiveLineIntoCenter('auto')
+      })
+    }
+    showToast('已清除译文，可重新编辑或翻译', 'success')
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : '清除译文失败', 'error')
+  } finally {
+    isClearingTranslation.value = false
+  }
+}
+
 async function handleTranslateLyrics(): Promise<void> {
   const track = currentTrack.value
   if (!track || !hasLyrics.value || alreadyTranslated.value || isTranslating.value) return
@@ -195,7 +290,12 @@ async function handleTranslateLyrics(): Promise<void> {
 }
 
 function handleKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && open.value && !isSearchDialogOpen.value) {
+  if (
+    event.key === 'Escape' &&
+    open.value &&
+    !isSearchDialogOpen.value &&
+    !isEditorDialogOpen.value
+  ) {
     open.value = false
   }
 }
@@ -294,14 +394,44 @@ onUnmounted(() => {
               </button>
 
               <button
-                v-if="hasLyrics"
+                v-if="hasLyrics && alreadyTranslated"
                 type="button"
                 class="topbar-btn"
-                :class="{ 'topbar-btn--done': alreadyTranslated }"
-                :disabled="isTranslating || isConverting || alreadyTranslated"
+                :disabled="isTranslating || isConverting || isClearingTranslation"
+                @click="handleClearTranslation"
+              >
+                {{ isClearingTranslation ? '清除中...' : '清除翻译' }}
+              </button>
+
+              <button
+                v-if="hasLyrics && !alreadyTranslated"
+                type="button"
+                class="topbar-btn"
+                :disabled="isTranslating || isConverting || isClearingTranslation"
                 @click="handleTranslateLyrics"
               >
-                {{ isTranslating ? '翻译中...' : alreadyTranslated ? '已翻译' : '翻译歌词' }}
+                {{ isTranslating ? '翻译中...' : '翻译歌词' }}
+              </button>
+
+              <button
+                type="button"
+                class="topbar-btn"
+                :disabled="isTranslating || isConverting"
+                @click="isEditorDialogOpen = true"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+                <span>编辑歌词</span>
               </button>
 
               <button
@@ -368,11 +498,35 @@ onUnmounted(() => {
                 <p class="np-subtitle" :title="formatTrackMeta(currentTrack)">
                   {{ formatTrackMeta(currentTrack) }}
                 </p>
-                <div class="np-quality">
-                  <span class="quality-badge">{{ formatAudioFormat(currentTrack.mime_type) }}</span>
-                  <span v-if="formatBitrate(currentTrack.bitrate)" class="quality-bitrate">
-                    {{ formatBitrate(currentTrack.bitrate) }}
-                  </span>
+                <div
+                  v-if="primaryCodecBadge || qualityTier || qualitySpecs.length > 0"
+                  class="np-quality-card"
+                  aria-label="音频质量详情"
+                >
+                  <div class="quality-card-head">
+                    <div class="quality-head-left">
+                      <span v-if="primaryCodecBadge" class="quality-badge">
+                        {{ primaryCodecBadge }}
+                      </span>
+                      <span v-if="containerBadge" class="quality-container-tag">
+                        {{ containerBadge }}
+                      </span>
+                    </div>
+                    <span
+                      v-if="qualityTier"
+                      class="quality-tier"
+                      :class="`quality-tier--${qualityTier.variant}`"
+                    >
+                      {{ qualityTier.label }}
+                    </span>
+                  </div>
+
+                  <div v-if="qualitySpecs.length > 0" class="quality-specs-grid">
+                    <div v-for="spec in qualitySpecs" :key="spec.label" class="quality-spec-item">
+                      <span class="quality-spec-label">{{ spec.label }}</span>
+                      <span class="quality-spec-value" :title="spec.value">{{ spec.value }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -390,9 +544,14 @@ onUnmounted(() => {
 
               <div v-else-if="parsedLyrics.lines.length === 0" class="lyrics-empty">
                 <p>暂无歌词</p>
-                <button type="button" class="action-btn" @click="isSearchDialogOpen = true">
-                  在线搜索歌词
-                </button>
+                <div class="lyrics-empty-actions">
+                  <button type="button" class="action-btn" @click="isSearchDialogOpen = true">
+                    在线搜索歌词
+                  </button>
+                  <button type="button" class="action-btn" @click="isEditorDialogOpen = true">
+                    编辑 / 打轴歌词
+                  </button>
+                </div>
               </div>
 
               <div
@@ -434,6 +593,13 @@ onUnmounted(() => {
 
         <LyricsSearchDialog
           v-model:open="isSearchDialogOpen"
+          :track="currentTrack"
+          :current-lyrics="rawLyrics"
+          @saved="handleLyricsSaved"
+        />
+
+        <LyricsEditorDialog
+          v-model:open="isEditorDialogOpen"
           :track="currentTrack"
           :current-lyrics="rawLyrics"
           @saved="handleLyricsSaved"
@@ -555,12 +721,12 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 18px;
   min-width: 0;
 }
 
 .np-cover {
-  width: min(300px, 32vw, 44vh);
+  width: min(276px, 30vw, 38vh);
   aspect-ratio: 1;
   border-radius: 16px;
   overflow: hidden;
@@ -619,27 +785,106 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-.np-quality {
+.np-quality-card {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  backdrop-filter: blur(12px);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  text-align: left;
+}
+
+.quality-card-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
+}
+
+.quality-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .quality-badge {
   padding: 2px 7px;
   border-radius: 5px;
   border: 1px solid var(--color-border);
-  background-color: var(--color-surface);
+  background-color: var(--color-bg);
   color: var(--color-text);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
-.quality-bitrate {
-  font-size: 12px;
+.quality-container-tag {
+  font-size: 11px;
+  font-weight: 600;
   color: var(--color-text-muted);
+}
+
+.quality-tier {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.quality-tier--hires {
+  background-color: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #f59e0b;
+}
+
+.quality-tier--lossless {
+  background-color: var(--color-accent-soft);
+  border: 1px solid color-mix(in srgb, var(--color-accent) 42%, transparent);
+  color: var(--color-accent);
+}
+
+.quality-tier--lossy {
+  background-color: var(--color-hover);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.quality-specs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.quality-spec-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.quality-spec-label {
+  font-size: 11px;
+  color: var(--color-text-muted);
+  line-height: 1.2;
+}
+
+.quality-spec-value {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Right column: Lyrics */
@@ -660,6 +905,12 @@ onUnmounted(() => {
   flex: 1;
   font-size: 15px;
   color: var(--color-text-muted);
+}
+
+.lyrics-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .action-btn {

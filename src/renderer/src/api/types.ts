@@ -5,6 +5,10 @@ export interface Track {
   album: string | null
   duration: number
   bitrate: number
+  sample_rate?: number | null
+  bits_per_sample?: number | null
+  codec?: string | null
+  lossless?: boolean | null
   mime_type: string
   cover_hash: string | null
   created_at: string

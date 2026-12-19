@@ -170,6 +170,10 @@ export async function parseAudioFiles(filePaths: string[]): Promise<ParsedAudioF
     let album = ''
     let duration = 0
     let bitrate = 0
+    let sampleRate: number | null = null
+    let bitsPerSample: number | null = null
+    let codec: string | null = null
+    let lossless: boolean | null = null
     let coverDataUrl: string | null = null
     let coverMimeType: string | null = null
 
@@ -195,6 +199,26 @@ export async function parseAudioFiles(filePaths: string[]): Promise<ParsedAudioF
       if (typeof format.bitrate === 'number' && Number.isFinite(format.bitrate)) {
         bitrate = Math.max(0, Math.round(format.bitrate / 1000))
       }
+      if (
+        typeof format.sampleRate === 'number' &&
+        Number.isFinite(format.sampleRate) &&
+        format.sampleRate > 0
+      ) {
+        sampleRate = Math.round(format.sampleRate)
+      }
+      if (
+        typeof format.bitsPerSample === 'number' &&
+        Number.isFinite(format.bitsPerSample) &&
+        format.bitsPerSample > 0
+      ) {
+        bitsPerSample = Math.round(format.bitsPerSample)
+      }
+      if (typeof format.codec === 'string' && format.codec.trim()) {
+        codec = format.codec.trim().slice(0, 64)
+      }
+      if (typeof format.lossless === 'boolean') {
+        lossless = format.lossless
+      }
 
       const picture = common.picture?.[0]
       if (picture && picture.data.length > 0 && picture.data.length <= MAX_COVER_BYTES) {
@@ -218,6 +242,10 @@ export async function parseAudioFiles(filePaths: string[]): Promise<ParsedAudioF
       album,
       duration,
       bitrate,
+      sampleRate,
+      bitsPerSample,
+      codec,
+      lossless,
       coverDataUrl,
       coverMimeType
     })
@@ -346,6 +374,27 @@ export async function uploadTrackToServer(payload: UploadTrackPayload): Promise<
   const trimmedAlbum = payload.album.trim()
   if (trimmedAlbum) {
     params.set('album', trimmedAlbum)
+  }
+  if (
+    typeof payload.sampleRate === 'number' &&
+    Number.isInteger(payload.sampleRate) &&
+    payload.sampleRate > 0
+  ) {
+    params.set('sample_rate', String(payload.sampleRate))
+  }
+  if (
+    typeof payload.bitsPerSample === 'number' &&
+    Number.isInteger(payload.bitsPerSample) &&
+    payload.bitsPerSample > 0
+  ) {
+    params.set('bits_per_sample', String(payload.bitsPerSample))
+  }
+  const trimmedCodec = payload.codec?.trim()
+  if (trimmedCodec) {
+    params.set('codec', trimmedCodec.slice(0, 64))
+  }
+  if (typeof payload.lossless === 'boolean') {
+    params.set('lossless', String(payload.lossless))
   }
   if (coverHash) {
     params.set('cover_hash', coverHash)

@@ -119,8 +119,8 @@ function createTray(): void {
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
-    width: 960,
-    height: 670,
+    width: 1200,
+    height: 800,
     minWidth: 720,
     minHeight: 480,
     show: false,
